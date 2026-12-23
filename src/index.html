@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Learner Driver</title>
+<meta name="claude:search" content="An incremental racing game where you never touch the wheel. You train a real small neural network to drive a car around random tracks, watch it think in a training lab, spend credits in an upgrade tree, race ten championship rounds, collect trophies and rebirth for permanent upgrades. Angled ink-drawn tracks with crowds, in black and white with a separate night look. Also: idle game, clicker, neuroevolution, self-driving car simulator.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<nav id="nav" aria-label="Sections"></nav>
+<header id="bar">
+  <div id="purse"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M7 1h2v3h6V1h2v3h3v3h3v2h-3v6h3v2h-3v3h-3v3h-2v-3H9v3H7v-3H4v-3H1v-2h3V9H1V7h3V4h3zm1.5 7.5v7h7v-7z"/></svg><b id="cr">0</b><span><span class="vh">credits</span><span id="rate"></span></span></div>
+  <div id="fx"></div>
+  <div id="tools"><button id="pause" class="ib"></button><button id="mute" class="ib"></button><button id="gear" class="ib" aria-label="Settings"></button></div>
+</header>
+<main id="main">
+<section class="page on" id="p-track" aria-label="Track">
+  <div id="slot-track" class="slot"></div>
+  <div id="head"><h1 id="nt" aria-live="polite"></h1><p id="ns"></p><div id="streak"></div><ol id="steps"></ol><ol id="pos" hidden></ol></div>
+  <button id="cam" class="ib" aria-label="Change camera"></button>
+  <div id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="deck"><canvas id="ribbon" role="img" aria-label="Where every car is along the two laps"></canvas>
+    <div id="deckin"><div class="tele" id="tele1"></div><div id="next"></div><dl id="kit"></dl></div>
+    <div id="racedeck" hidden><div class="tele" id="tele3"></div><div class="seg" id="racebar"></div></div></div>
+</section>
+<section class="page scroll" id="p-lab"><header class="ph"><div><h1>Training lab</h1><p>Your AI is a small neural network. Each lesson, the best drivers are copied with small changes, and it slowly learns the road.</p></div></header>
+  <div id="live"><figure><div id="slot-lab" class="slot"></div><div class="tele" id="tele2"></div></figure><figure><canvas id="net" role="img"></canvas><figcaption>The lead car's real network, live. Thick solid lines push a neuron on, dashed lines hold it back. Fuller circles are firing harder.</figcaption></figure></div>
+  <dl id="facts"></dl>
+  <h2>How it is learning</h2>
+  <div class="two"><figure><h3>Best run in each lesson, this track</h3><div class="bars" id="c-hist"></div><figcaption id="n-hist"></figcaption></figure><figure><h3>Lessons needed to finish each track</h3><div class="bars" id="c-need"></div><figcaption id="n-need"></figcaption></figure></div>
+  <h2>How you coach it</h2>
+  <div id="focus" role="radiogroup" aria-label="What to reward"></div>
+  <div class="two" id="coach"><div><label for="explore"><b>Experimentation</b> <span id="exv"></span></label><input type="range" id="explore" min="5" max="100"><p id="exw"></p></div>
+    <div><label class="check"><input type="checkbox" id="auto"><span><b>Move on after a finish</b><br>Goes to a new random track after four more lessons.</span></label><label class="check" id="crewrow"><input type="checkbox" id="crew"><span><b>Pit crew</b><br>Buys the cheapest upgrade for you.</span></label><button id="newtrack">Skip to a new track</button><p id="skipnote"></p></div></div>
+</section>
+<section class="page scroll" id="p-garage"><header class="ph"><div><h1>Garage</h1><p>Paid in credits. These upgrades last until your next rebirth.</p></div><canvas id="car" role="img" aria-label="Your car with its sensor beams"></canvas><div id="versus"></div></header><div id="tree"></div></section>
+<section class="page scroll" id="p-race"><header class="ph"><div><h1>Championship</h1><p>Ten rounds, two laps each, against Mabel, Otto and Priya. Win one to open the next. Your AI never trains on these circuits.</p></div></header><div id="cup"><div id="round"></div><ol id="ladder"></ol></div></section>
+<section class="page scroll inv" id="p-rebirth"><header class="ph"><div><h1>Rebirth</h1><p>Start again, stronger. Insight buys upgrades that no rebirth can take away.</p></div></header><div id="deal"></div><h2 id="permh"></h2><div id="perm"></div></section>
+<section class="page scroll" id="p-records"><header class="ph"><div><h1>Records</h1><p id="rsum"></p></div><div class="seg" id="rtabs" role="tablist"><button role="tab" data-t="tro" id="rt-tro" aria-controls="r-tro">Trophies</button><button role="tab" data-t="stat" id="rt-stat" aria-controls="r-stat">Statistics</button></div></header><div id="r-tro" role="tabpanel" aria-labelledby="rt-tro"></div><div id="r-stat" role="tabpanel" aria-labelledby="rt-stat"></div></section>
+</main>
+<button id="balloon" aria-label="Catch the balloon" hidden><svg viewBox="0 0 84 112" aria-hidden="true"><g fill="var(--paper)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"><path d="M31 74l5 16M53 74l-5 16"/><path d="M42 4c22 0 36 15 36 34 0 18-17 29-24 38H30C23 67 6 56 6 38 6 19 20 4 42 4z"/><path fill="var(--ink)" d="M42 4c9 0 14 15 14 34 0 18-5 29-8 38H36c-3-9-8-20-8-38C28 19 33 4 42 4z"/><rect x="33" y="90" width="18" height="15"/></g></svg></button>
+<div id="toasts" role="status"></div><div id="banner" role="status" hidden></div><div id="tip" hidden></div><div id="iris" hidden></div>
+<dialog id="d-intro" aria-labelledby="ih"></dialog><dialog id="d-away" aria-labelledby="ah"></dialog><dialog id="d-result" aria-labelledby="rh"></dialog><dialog id="d-rebirth" class="inv" aria-labelledby="bh"></dialog>
+<dialog id="d-set" aria-labelledby="sh"><header><h2 id="sh">Settings</h2><button class="ib" data-close aria-label="Close"></button></header>
+  <div class="setrow"><b id="lk">Look</b><div class="seg" id="look" role="group" aria-labelledby="lk"><button data-v="auto">Auto</button><button data-v="light">Day</button><button data-v="dark">Night</button></div></div>
+  <div class="setrow"><label class="check"><input type="checkbox" id="snd"><b>Sound</b></label><label class="vol"><span>Volume</span><input type="range" id="vol" min="0" max="100"></label></div>
+  <div class="setrow col"><b>Move your save</b><p>Progress saves in this browser only. Copy the code to carry it to another device.</p><div class="line"><button id="copy">Copy save code</button><label class="vh" for="code">Save code</label><input id="code" placeholder="Paste a save code" autocomplete="off" spellcheck="false"><button id="paste">Load it</button></div><p id="codemsg" role="status"></p></div>
+  <div class="setrow"><div><b>Start over</b><p>Erases everything, trophies included.</p></div><button id="reset">Erase progress</button></div>
+  <p class="keys">Keys: 1 to 6 change section, P pauses.</p></dialog>
+<script src="engine.js"></script><script src="scene.js"></script><script src="sound.js"></script><script src="ui.js"></script>
+</body></html>
