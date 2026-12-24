@@ -68,4 +68,12 @@ k.startRace(); { const c = k.race.cars.map(e => e.car); for (let i = 0; i < 4; i
   s.credits = 1e9; for (const u of ['batch', 'sensors', 'neurons']) k.buy(u); s.perm.memory = 1; s.run = 1500 * 16; s.away = { got: 1500 * 9, sec: 60, paid: 60, share: .5, rate: 1 };
   assert.equal(L.insightGain(s), 5); assert.equal(k.rebirth(), 5); assert(!s.away && s.run === 0 && s.credits === 0 && s.defences === 0 && s.lv.sensors === 1 && s.lv.neurons === 1 && s.lv.batch === 0 && s.brain); assert(!same(t1, L.raceTrack(s, 1)));
 }
+{ // upgrades bought right after a load must not change what the trained brain does
+  const g = new L.Game(L.newState(3)); let n = 0; while (g.s.passed < 8 && n++ < 1e6) g.step();
+  const h = new L.Game(L.restore(JSON.parse(JSON.stringify({ ...g.s, brain: Array.from(g.s.brain) })))), was = [0, 1, 2].map(i => L.exam(h.s, i).pct); h.s.credits = 1e9; for (const u of ['batch', 'sensors', 'neurons']) assert(h.buy(u));
+  assert.deepEqual([0, 1, 2].map(i => L.exam(h.s, i).pct), was);
+}
+{ // the first defence is not the race that won the title
+  const s = L.newState(8); s.league = 9; const won = L.raceTrack(s, 9); s.league = 10; assert(!same(won, L.raceTrack(s, 9)));
+}
 console.log(`ok: ${learned} of 6 AIs learned to lap`);

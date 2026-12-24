@@ -204,7 +204,8 @@ function restore(d) {
   const a = obj(d.away); s.away = num(a.got, 0) && num(a.sec, 0) ? { got: num(a.got), sec: num(a.sec), paid: num(a.paid, 0) || num(a.sec), share: num(a.share, 0) || .5, rate: num(a.rate, 0) } : null;
   if (!Object.keys(FOCUS).includes(s.focus)) s.focus = 'balanced';
   s.explore = clamp(s.explore, .05, 1); for (const k of ['league', 'bestLeague']) s[k] = Math.min(s[k], LEAGUES.length) | 0; s.rush = Math.min(s.rush, 600); s.turbo = Math.min(s.turbo, 600); s.trackNo = Math.max(1, s.trackNo);
-  s.tro = [...new Set(s.tro)].filter(id => TROPHIES.some(t => t[0] === id)); s.need = s.need.filter(Number.isFinite).slice(-40);
+  s.tro = [...new Set(s.tro)].filter(id => TROPHIES.some(t => t[0] === id)); s.need = s.need.filter(Number.isFinite).slice(-40).map(x => clamp(x, 1, 1e6));
+  s.defences = Math.min(s.defences, 99) | 0; s.seen = {}; for (const k of ['intro', 'garage', 'race', 'reb']) if (Number.isFinite(obj(d.seen)[k])) s.seen[k] = obj(d.seen)[k];
   s.hist = s.hist.filter(h => h && Number.isFinite(h.p)).slice(-60).map(h => ({ p: clamp(h.p, 0, 1), lap: num(h.lap, 0), mid: num(h.mid, null), done: num(h.done, null), out: num(h.out, null), n: num(h.n, null) }));
   const y = obj(d.daily); s.daily = { day: /^\d{4}-\d\d-\d\d$/.test(y.day) ? String(y.day) : '', best: num(y.best, 0), won: y.won === true, wins: num(y.wins, 0) };
   s.results = {}; for (let l = 0; l < LEAGUES.length; l++) { const r = obj(obj(d.results)[l]); if (Number.isFinite(r.place)) s.results[l] = { place: clamp(r.place | 0, 1, 4), time: num(r.time, 0), crashes: Math.max(0, r.crashes | 0), tries: Math.max(1, r.tries | 0) }; }
@@ -246,7 +247,7 @@ const awayTerms = s => ({ share: .5 + s.perm.night * .1, hours: 2 + s.perm.night
 // A new set of circuits each life (not 7919, the step makeTrack retries with, or lives would share circuits), and a new title circuit after each defence. With day ('YYYY-MM-DD') the circuit depends on the date alone.
 const raceTrack = (s, l, half = 29, day) => {
   if (day) { const n = +day.replace(/-/g, ''); return makeTrack(n * 104729, 7 + n % 6, half); }
-  return makeTrack(s.seed + 1000 + l * 97 + s.rebirths * 104729 + (l === LEAGUES.length - 1 ? s.defences * 1009 : 0), 5 + Math.min(l, 8), half);
+  return makeTrack(s.seed + 1000 + l * 97 + s.rebirths * 104729 + (l === LEAGUES.length - 1 && s.league > l ? (s.defences + 1) * 1009 : 0), 5 + Math.min(l, 8), half);
 };
 const prize = l => Math.round(200 * Math.pow(1.9, l));
 const dailyPrize = s => 3 * prize(Math.min(s.league, LEAGUES.length - 1)); // once a day
@@ -263,7 +264,7 @@ class Game {
   constructor(state) {
     this.s = state; this.r = rng(state.seed ^ (state.gen * 2654435761) ^ 0x5bd1e995);
     this.pop = []; this.race = null; this.events = []; this.passedAt = state.isPassed ? Math.min(state.need[state.need.length - 1] || 0, state.trackGen) : 0;
-    this.champ = state.brain ? Float32Array.from(state.brain) : null;
+    this.champ = state.brain = state.brain ? Float32Array.from(state.brain) : null; // one array, so buy() silences both
     this.build(); this.spawn(this.champ ? [this.champ] : []);
   }
   emit(type, d) { this.events.push({ type, ...d }); if (this.events.length > 50) this.events.shift(); }
@@ -337,7 +338,7 @@ class Game {
     return true;
   }
   tick(sec) { // real seconds, not training time
-    const s = this.s; s.rush = Math.max(0, s.rush - sec); s.turbo = Math.max(0, s.turbo - sec);
+    const s = this.s; if (!this.race) { s.rush = Math.max(0, s.rush - sec); s.turbo = Math.max(0, s.turbo - sec); }
     this.crewAt = (this.crewAt || 0) + sec;
     if (this.crewAt < 1) return; this.crewAt = 0;
     if (s.perm.crew && s.crewOn && !this.race) { const k = Object.keys(UP).filter(k => unlocked(s, k)).sort((a, b) => cost(s, a) - cost(s, b))[0]; this.buy(k); }
