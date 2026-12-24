@@ -8,4 +8,7 @@ h = swap(h, h.match(/<meta name="claude:search"[^>]*>/)[0], `<meta name="descrip
 h = swap(h, h.match(/<link rel="stylesheet" href="https:[^>]*>\n/)[0], '');
 h = swap(h, '<link rel="stylesheet" href="style.css">', `<style>${font}${read('style.css')}</style>`);
 for (const f of ['engine', 'scene', 'sound', 'ui']) { const js = read(f + '.js'); if (/<\/script/i.test(js)) throw Error(f + '.js contains a closing script tag'); h = swap(h, `<script src="${f}.js"></script>`, `<script>\n${js}</script>`); }
+// Only the scripts packed here may run, and nothing may be loaded from elsewhere.
+const hashes = [...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${require('crypto').createHash('sha256').update(m[1]).digest('base64')}'`);
+h = swap(h, '<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hashes.join(' ')}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">`);
 fs.writeFileSync(at('../index.html'), h); console.log('../index.html', Math.round(h.length / 1024) + ' KB');
