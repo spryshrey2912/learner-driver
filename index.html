@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K523XOJ49lrkAmDGLcKCFm/8hVYiMuc4qvt7fufh5qQ=' 'sha256-p85v5o4R0VcrNdvM6Pvo0MMblV+S8xEyAU6DgBg6EEA=' 'sha256-63uWpRTMYn8vmFNnGTpGdkaPdzmwGwLBxD2vlHnTnEI=' 'sha256-lQLAenWOPoUf/FxFIZoEuOqIU/DXqQtAfb67N61TdOs='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K523XOJ49lrkAmDGLcKCFm/8hVYiMuc4qvt7fufh5qQ=' 'sha256-p85v5o4R0VcrNdvM6Pvo0MMblV+S8xEyAU6DgBg6EEA=' 'sha256-Pixb/ItnQEBx/K0Ozg/LuBlo+Bvz94ryUWMKNm3MOYU=' 'sha256-lQLAenWOPoUf/FxFIZoEuOqIU/DXqQtAfb67N61TdOs='; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
 <title>Crashborn</title>
 <meta name="description" content="Crashborn is an incremental racing game where you never touch the wheel. Teach tiny cars to drive with a real neural network, build stops beside the road, teach them rain, ice and traffic, and take them from a quiet meadow to the Moon.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -5443,7 +5443,7 @@ const Sound = (() => {
   let te = null; const tuneEcho = () => { if (!te) { te = gain(.8, echo); tune.gain.value && (te.gain.value = tune.gain.value); } return te; };
   function loop(f, q, type, src) { const g = gain(0, out), b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; const s = src || ctx.createBufferSource(); if (!src) { s.buffer = hiss; s.loop = true; } s.connect(b); b.connect(g); s.start(); return { g, b, s }; }
   function mood(o) { // called a few times a second: world, heat 0..1, rain, wind, engine 0..1 or -1
-    now_ = o; if (!ctx || ctx.state !== 'running') return; if (!timer) timer = setInterval(beat, 150); const t = ctx.currentTime, v = on && music && !film ? 2.2 : 0; if (v !== was) { was = v; tune.gain.setTargetAtTime(v, t, v ? .8 : .15); tuneEcho().gain.setTargetAtTime(v, t, .3); }
+    now_ = o; if (!ctx || ctx.state !== 'running') return; if (!timer) timer = setInterval(beat, 150); const t = ctx.currentTime, v = on && music && !film ? 1.4 : 0; if (v !== was) { was = v; tune.gain.setTargetAtTime(v, t, v ? .8 : .15); tuneEcho().gain.setTargetAtTime(v, t, .3); }
     if (!loops) { if (!on) return; const e = ctx.createOscillator(); e.type = 'sawtooth'; e.frequency.value = 50; loops = { rain: loop(2600, .4, 'bandpass'), wind: loop(420, 1.4, 'bandpass'), engine: loop(340, 1, 'lowpass', e) }; }
     const quiet = !on || film; loops.rain.g.gain.setTargetAtTime(quiet || !o.rain ? 0 : .045, t, .8); loops.wind.g.gain.setTargetAtTime(quiet || !o.wind ? 0 : .07 + .04 * Math.sin(t * .7), t, .8); loops.wind.b.frequency.setTargetAtTime(420 + 180 * Math.sin(t * .5), t, .6);
     loops.engine.g.gain.setTargetAtTime(quiet || !(o.engine >= 0) ? 0 : .035 + o.engine * .035, t, .15); if (o.engine >= 0) { loops.engine.s.frequency.setTargetAtTime(46 + o.engine * 92, t, .1); loops.engine.b.frequency.setTargetAtTime(240 + o.engine * 600, t, .1); }
