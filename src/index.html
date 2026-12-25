@@ -1,36 +1,33 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Learner Driver</title>
-<meta name="description" content="An incremental racing game where you never touch the wheel. Teach tiny cars to drive with a real neural network, build stops beside the road, and take them from a quiet meadow to the Moon.">
+<meta name="description" content="An incremental racing game where you never touch the wheel. Teach tiny cars to drive with a real neural network, build stops beside the road, teach them rain, ice and traffic, and take them from a quiet meadow to the Moon.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#d5dcc0">
 <link rel="stylesheet" href="style.css">
 </head><body class="fresh">
-<main id="stage" aria-label="The track"></main>
+<main id="stage" aria-label="The road"></main>
 <header id="top">
-  <div id="purse" hidden><div class="money"><i data-icon="coin"></i><b id="cr">0</b><span class="vh">credits</span></div><span id="rate"></span><div id="fx"></div></div>
-  <div id="wallet"><div class="chip" id="data" hidden><i data-icon="data"></i><b></b><span class="vh">data</span></div><div class="chip" id="star" hidden><i data-icon="star"></i><b></b><span class="vh">stars</span></div></div>
+  <div id="purse" hidden><div class="money"><i data-icon="coin"></i><b id="cr">0</b><span class="vh">coins</span></div><span id="rate"></span><div id="fx"></div></div>
+  <div id="wallet"><div class="chip" id="idea" hidden><i data-icon="idea"></i><b></b><span class="vh">ideas</span></div><div class="chip" id="star" hidden><i data-icon="star"></i><b></b><span class="vh">stars</span></div></div>
   <button id="goal" hidden><i class="ring"></i><span><small>Goal</small><b></b></span></button>
 </header>
-<div id="school"><button id="run" hidden><span class="lv"></span><span class="tx"><b></b><small></small><span class="bar"><i></i></span></span></button><button id="drill" hidden></button></div>
+<button id="run" hidden><span class="tx"><b></b><small></small></span><span class="bar"><i></i><u></u></span><span class="hz"></span></button>
 <nav id="rail" aria-label="Places">
-  <button class="rb" id="gear" aria-label="Settings" data-tip="Settings"><i data-icon="gear"></i></button>
-  <button class="rb" data-open="tree" hidden data-tip="Research"><i data-icon="tree"></i><span>Research</span></button>
-  <button class="rb" data-open="map" hidden data-tip="Map and cups"><i data-icon="map"></i><span>Map</span></button>
-  <button class="rb" data-open="garage" hidden data-tip="Your cars"><i data-icon="car"></i><span>Cars</span></button>
-  <button class="rb" data-open="ai" hidden data-tip="Driving school"><i data-icon="brain"></i><span>School</span></button>
-  <button class="rb" data-open="trophies" hidden data-tip="Trophies"><i data-icon="cup"></i><span>Trophies</span></button>
-  <button class="rb star" data-open="rebirth" hidden data-tip="Rebirth"><i data-icon="star"></i><span>Rebirth</span></button>
+  <button class="rb" data-open="tree" hidden><i data-icon="tree"></i><span>Tree</span></button>
+  <button class="rb" data-open="menu" hidden><i data-icon="menu"></i><span>Menu</span></button>
 </nav>
 <section id="hello" hidden><h1>Learner Driver</h1><p>These little cars have no driver.<br>Teach them, and build a world around them.</p><button class="go" id="start">Start the engines</button></section>
 <div id="coach" hidden role="status"></div>
 <div id="plot" hidden role="dialog" aria-label="Plot"></div>
-<footer id="dock" hidden><div id="left"></div><button id="cheer" hidden aria-label="Cheer"><span class="face"><i data-icon="cheer"></i><b>Cheer</b></span></button><div id="right"></div><button id="many" hidden aria-label="How many to buy at once">×1</button></footer>
+<div id="carcard" hidden role="dialog" aria-label="Inside this car"></div>
+<footer id="dock" hidden><div id="pins"></div><button id="cheer" hidden aria-label="Cheer"><span class="face"><i data-icon="cheer"></i><b>Cheer</b></span></button><button id="drill" class="d can" hidden><span class="face"></span><span class="nm"></span><span class="ct"></span></button></footer>
+<button id="endfilm" class="soft" hidden>Skip</button>
 <div id="racebar" hidden><div id="place"><b></b><small></small></div><ol id="order"></ol><button id="push" class="go"><b>Boost</b><span class="pips"><i></i><i></i><i></i><i></i></span></button><button id="skip" class="soft">Skip ahead</button></div>
 <div id="lights" hidden></div>
 <button id="balloon" hidden aria-label="Catch the balloon"><svg viewBox="0 0 64 88" aria-hidden="true"><path d="M23 60l4 13M41 60l-4 13" stroke="#8b7f74" stroke-width="2"/><path d="M32 3c17 0 28 12 28 27 0 14-13 23-18 30H22C17 53 4 44 4 30 4 15 15 3 32 3z" fill="#f3e6d2"/><path d="M32 3c7 0 11 12 11 27 0 14-4 23-6 30H27c-2-7-6-16-6-30C21 15 25 3 32 3z" fill="#d98c6c"/><rect x="25" y="73" width="14" height="11" rx="3" fill="#a5795a"/></svg></button>
 <div id="toasts" aria-hidden="true"></div><div id="say" class="vh" role="status"></div><div id="tip" hidden></div><div id="shout" aria-hidden="true" hidden></div>
 <dialog id="sheet" aria-labelledby="sh"></dialog>
 <dialog id="ask" aria-labelledby="ah"></dialog>
-<script src="engine.js"></script><script src="scene.js"></script><script src="sound.js"></script><script src="ui.js"></script>
+<script src="engine.js"></script><script src="world.js"></script><script src="sound.js"></script><script src="ui.js"></script>
 </body></html>

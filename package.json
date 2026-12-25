@@ -1,0 +1,6 @@
+{
+  "name": "learner-driver",
+  "private": true,
+  "scripts": { "build": "node src/build.js", "test": "node src/engine.test.js && node src/browser.test.js" },
+  "devDependencies": { "esbuild": "^0.28.2", "three": "^0.188.0" }
+}
