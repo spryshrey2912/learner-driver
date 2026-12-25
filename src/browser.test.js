@@ -4,7 +4,7 @@ const URL_ = 'file://' + path.join(__dirname, '../index.html'), KEY = 'learner-d
 let browser; const errors = [];
 async function page(save, view = { width: 1280, height: 800 }) { // save: changes to a fresh state, or nothing for a new player
   const c = await browser.newContext({ viewport: view, hasTouch: view.width < 500 }), p = await c.newPage(); p.on('pageerror', e => errors.push(e.stack));
-  if (save) { const s = Object.assign(L.newState(7), { gen: 3, brain: trained, saved: Date.now(), seen: { money: 1, shop: 1, tickets: 1, cheer: 1, goal: 1 } }, save); await p.addInitScript(([k, d]) => { if (!sessionStorage.x) { sessionStorage.x = 1; localStorage.setItem(k, d); } }, [KEY, JSON.stringify(s)]); }
+  if (save) { const s = Object.assign(L.newState(7), { gen: 3, brain: trained, saved: Date.now(), seen: { money: 1, shop: 1, tickets: 1, cheer: 1, goal: 1 } }, save); await p.goto(URL_); await p.evaluate(([k, d]) => { wiped = true; localStorage.setItem(k, d); }, [KEY, JSON.stringify(s)]); }
   await p.goto(URL_); await p.waitForTimeout(400); return p;
 }
 const trained = (() => { const g = new L.Game(L.newState(7)); let n = 0; while (g.s.passed < 3 && n++ < 2e6) g.step(); return Array.from(g.s.brain); })();
