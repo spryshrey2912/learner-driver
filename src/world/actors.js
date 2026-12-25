@@ -15,6 +15,8 @@ export class Actors {
     const d = document.createElement('canvas'); d.width = d.height = 64; const g = d.getContext('2d'), f = g.createRadialGradient(32, 32, 0, 32, 32, 32); f.addColorStop(0, 'rgba(60,48,32,.62)'); f.addColorStop(.55, 'rgba(60,48,32,.4)'); f.addColorStop(1, 'rgba(60,48,32,0)'); g.fillStyle = f; g.fillRect(0, 0, 64, 64);
     this.shades = add(live(new THREE.PlaneGeometry(3, 1.9).rotateX(-PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(d), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), CARS)); this.shades.renderOrder = 2;
     this.lamps = add(live(flat([[1, 0, -.35, .34], [1, 0, .35, .34], [9, 0, -2.6, 0], [9, 0, 2.6, 0], [9, 0, 0, .04]], [0, 1, 4, 0, 4, 2, 1, 3, 4]), new THREE.MeshBasicMaterial({ vertexColors: true, color: '#FFDFA0', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }), 32)); this.lamps.renderOrder = 2;
+    const e = document.createElement('canvas'); e.width = e.height = 32; const h = e.getContext('2d'), j = h.createRadialGradient(16, 16, 0, 16, 16, 16); j.addColorStop(0, '#FFFFFFCC'); j.addColorStop(1, '#FFFFFF00'); h.fillStyle = j; h.fillRect(0, 0, 32, 32); const glow = new THREE.CanvasTexture(e);
+    this.stops = add(live(new THREE.PlaneGeometry(1.5, 1.7).rotateX(-PI / 2).translate(-2.1, 0, 0), new THREE.MeshBasicMaterial({ map: glow, color: '#FF3B1E', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), CARS)); this.stops.renderOrder = 3; // brake lights shine on the road
     this.puffs = add(live(M.ball(.5, 1), new THREE.MeshLambertMaterial({ color: '#FBF7EE' }), 96));
     this.paper = add(live(new THREE.BoxGeometry(.34, .05, .22), new THREE.MeshLambertMaterial({ color: '#FFF' }), BITS));
     this.flags = add(live(M.teacher(), MAT, 12)); this.arrow = add(new THREE.Mesh(M.arrow(), MAT)); this.arrow.visible = false;
@@ -23,23 +25,24 @@ export class Actors {
     this.beams = add(new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }))); this.beams.frustumCulled = false; this.beams.visible = false; this.beams.renderOrder = 3; this.tips = add(live(M.ball(.2, 1), new THREE.MeshBasicMaterial({ color: '#FFF' }), 9));
   }
   set(id) { // body and wheels of one kind of car
-    let s = this.sets.get(id); if (s) return s; const c = id.startsWith('mover') ? mover(+id.slice(5)) : car(id); s = { body: live(c.body, MAT, CARS, 1), wheel: live(c.wheel, MAT, CARS * c.wheels.length, 1), at: c.wheels, n: 0 };
+    let s = this.sets.get(id); if (s) return s; const c = id.startsWith('mover') ? mover(+id.slice(5)) : car(id); s = { body: live(c.body, MAT, CARS, 1), wheel: live(c.wheel || c.body, MAT, CARS * c.wheels.length, 1), at: c.wheels, n: 0 };
     for (let i = 0; i < CARS; i++) s.body.setColorAt(i, C.set('#FFF')); this.group.add(s.body, s.wheel); this.sets.set(id, s); return s;
   }
   // list: [{ x, y, a, steer, dead: seconds since the end or 0, crash, color, skin, size, lift, pet, lead }] in engine units
   cars(b, list, light) {
-    for (const s of this.sets.values()) s.n = 0; const lit = []; let n = 0, f = 0, l = 0; this.arrow.visible = false;
+    for (const s of this.sets.values()) s.n = 0; const lit = []; let n = 0, f = 0, l = 0, r = 0; this.arrow.visible = false;
     for (const v of list) {
       const s = this.set(v.skin), x = b.X(v.x), z = b.Z(v.y), k = v.dead ? max(0, 1 - max(0, v.dead - .5) / .4) : 1; if (!k || n >= CARS) continue;
       const size = v.size * k, hop = v.dead && v.crash ? sin(min(1, v.dead / .45) * PI) * 1.5 : 0, y = b.roadY + hop + (v.lift || 0), st = v.dead ? 0 : max(-1, min(1, v.steer || 0));
       B.compose(V.set(x, y, z), Q.setFromEuler(E.set(st * .09, -v.a, v.dead && v.crash ? min(1, v.dead / .45) * .5 : v.tilt || 0, 'YXZ')), U.set(size, size, size)); s.body.setMatrixAt(s.n, B); s.body.setColorAt(s.n, C.set(v.color));
       s.at.forEach((w, i) => { A.compose(V.set(...w), Q.setFromEuler(E.set(0, w[0] > .2 ? -st * .5 : 0, 0)), U.set(1, 1, 1)); s.wheel.setMatrixAt(s.n * s.at.length + i, A.premultiply(B)); }); s.n++;
+      if (v.brake && !v.dead) this.stops.setMatrixAt(r++, A.compose(V.set(x, b.roadY + .06, z), Q.setFromEuler(E.set(0, -v.a, 0)), U.set(size, 1, size)));
       if (v.pet && f < 12) this.flags.setMatrixAt(f++, B); if (v.lead && !v.dead) { this.arrow.visible = true; this.arrow.position.set(x, y + 3.1 * size, z); this.arrow.scale.setScalar(size); }
       if (light && !v.dead && l < 32 && !lit.some(p => abs(p[0] - x) + abs(p[1] - z) < 4) && lit.push([x, z])) this.lamps.setMatrixAt(l++, A.compose(V.set(x, b.roadY + .05, z), Q.setFromEuler(E.set(0, -v.a, 0)), U.set(size, 1, size)));
       this.shades.setMatrixAt(n++, A.compose(V.set(x + .1, b.roadY + .02, z), Q.setFromEuler(E.set(0, -v.a, 0)), U.set(size, 1, size)));
     }
     for (const s of this.sets.values()) { s.body.count = s.n; s.wheel.count = s.n * s.at.length; s.body.visible = s.wheel.visible = s.n > 0; s.body.instanceMatrix.needsUpdate = s.wheel.instanceMatrix.needsUpdate = s.body.instanceColor.needsUpdate = true; }
-    for (const [m, k] of [[this.shades, n], [this.flags, f], [this.lamps, l]]) { m.count = k; m.visible = k > 0; m.instanceMatrix.needsUpdate = true; }
+    for (const [m, k] of [[this.shades, n], [this.flags, f], [this.lamps, l], [this.stops, r]]) { m.count = k; m.visible = k > 0; m.instanceMatrix.needsUpdate = true; }
   }
   see(b, car, angles) { // the sensor beams of one car, each ending where it really hits
     const n = car ? angles.length : 0; this.beams.visible = this.tips.visible = !!n; if (!n) return; const p = this.beams.geometry.attributes.position, q = this.beams.geometry.attributes.color, x = b.X(car.x), z = b.Z(car.y), y = b.roadY + .75; C.set(b.look.dark ? b.look.glow : b.look.blue); this.tips.material.color.copy(C);

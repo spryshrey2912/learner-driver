@@ -84,7 +84,9 @@ function layout(seed, shape, half) {
   for (let i = 0; i < N; i++) if (Math.abs(curv[i]) > .009 && Math.abs(curv[(i + N - 1) % N]) <= .009) corners++;
   return { px, py, ang, curv, N, len, start, corners };
 }
-function makeTrack(seed, shape, half, rocks = 0) { // rocks: things lying on the road. The sensors see them, and touching one is a crash
+// haz: { rain: 3, rocks: 1 } holds the level of each hazard on this road. What it adds to the track is listed in HAZ below.
+function makeTrack(seed, shape, half, haz = {}) {
+  const rocks = haz.rocks ? Math.round(1 + 1.6 * haz.rocks) : 0;
   let t = null; seed = seed >>> 0;
   // Always check against the widest road, so widening never changes the layout.
   for (let k = 0; !t; k++) t = layout(seed + k * 7919, shape, 34);
@@ -105,32 +107,50 @@ function makeTrack(seed, shape, half, rocks = 0) { // rocks: things lying on the
     for (let d = -3; d <= 3; d++) t.near[(i + d + t.N) % t.N] = k + 1;
     const cx = x / CELL | 0, cy = y / CELL | 0; for (let gy = Math.max(0, cy - 14); gy <= Math.min(GH - 1, cy + 14); gy++) for (let gx = Math.max(0, cx - 14); gx <= Math.min(GW - 1, cx + 14); gx++) { const q = gy * GW + gx; g[q] = Math.max(g[q], half + size - Math.hypot((gx + .5) * CELL - x, (gy + .5) * CELL - y)); }
   }
+  const N = t.N, h = rng(seed ^ 991), mod = i => (i % N + N) % N, taken = new Uint8Array(N); // hazards keep clear of the start and of each other
+  t.grip = new Float32Array(N).fill(haz.rain ? .72 * .87 ** (haz.rain - 1) : 1); t.wind = new Float32Array(N); t.slim = new Float32Array(N); t.gap = new Uint8Array(N); t.ice = new Uint8Array(N); t.zones = []; t.movers = [];
+  t.wet = haz.rain ? Math.min(1, .4 + haz.rain * .06) : 0; t.night = haz.night ? Math.min(1, .6 + haz.night * .04) : 0; t.range = haz.night ? Math.max(35, 75 - 4 * haz.night) : RANGE; t.gapV = haz.gap ? Math.min(190, 135 + 5 * haz.gap) : 0;
+  for (let k = -6; k < 14; k++) taken[mod(t.start + k)] = 1;
+  const zone = (kind, n, len, score, f) => { for (let q = 0; q < n; q++) { let b = -1, bs = -1e9; // score above 0 looks for bends, below 0 for straights
+    for (let u = 0; u < 12; u++) { const i = h() * N | 0; let ok = true, c = 0; for (let k = -4; k < len + 4; k++) { const j = mod(i + k); if (taken[j] || (kind !== 'wind' && kind !== 'ice' && t.near[j])) ok = false; c += Math.abs(t.curv[j]); } if (ok && c * score > bs) { bs = c * score; b = i; } }
+    if (b < 0) continue; for (let k = -4; k < len + 4; k++) taken[mod(b + k)] = 1; const side = h() < .5 ? 1 : -1; t.zones.push({ kind, i: b, len, side }); for (let k = 0; k < len; k++) f(mod(b + k), side, t.zones.length); } };
+  if (haz.ice) zone('ice', Math.round(3 + .7 * haz.ice), 14, 1, (j, side, z) => { t.grip[j] *= .55 * .85 ** (haz.ice - 1); t.ice[j] = z; });
+  if (haz.gap) zone('gap', 1 + Math.ceil(haz.gap / 3), 1, -1, j => t.gap[j] = 1);
+  if (haz.slim) zone('slim', Math.min(14, 4 + haz.slim), 10, -1, j => t.slim[j] = half * Math.min(.72, .42 + .025 * haz.slim));
+  if (haz.wind) zone('wind', 6, 16, -.3, (j, side) => t.wind[j] = side * (30 + 6 * haz.wind));
+  if (haz.slim) for (let j = 0; j < N; j++) if (t.slim[j]) { const cx = t.px[j] / CELL | 0, cy = t.py[j] / CELL | 0, ca = Math.cos(t.ang[j]), sa = Math.sin(t.ang[j]);
+    for (let y = Math.max(0, cy - 12); y <= Math.min(GH - 1, cy + 12); y++) for (let x = Math.max(0, cx - 12); x <= Math.min(GW - 1, cx + 12); x++) { const u = (x + .5) * CELL - t.px[j], v = (y + .5) * CELL - t.py[j], d = Math.hypot(u, v); if (d < half && Math.abs(u * ca + v * sa) < 6) g[y * GW + x] = Math.max(g[y * GW + x], d + t.slim[j]); } }
+  if (haz.traffic) for (let q = 0, n = Math.min(10, 1 + haz.traffic); q < n; q++) t.movers.push({ s0: 20 + (q + h() * .5) / n * (N - 30), v: 45 + h() * 25, side: (h() < .5 ? -1 : 1) * half * .42, r: 8 });
   return t;
 }
+function mover(t, m, time) { // where slow traffic is after that many seconds
+  const s = m.s0 + m.v * time / STEP, k = Math.floor(s), f = s - k, i = (t.start + k) % t.N, b = (i + 1) % t.N, a = t.ang[i];
+  return { x: t.px[i] + (t.px[b] - t.px[i]) * f - Math.sin(a) * m.side, y: t.py[i] + (t.py[b] - t.py[i]) * f + Math.cos(a) * m.side, a, i, v: m.v, r: m.r };
+}
 const RANGE = 220;
-function ray(t, x, y, a) {
+function ray(t, x, y, a, range = RANGE) {
   const c = Math.cos(a), s = Math.sin(a), dist = t.dist, half = t.half; let d = 0;
-  while (d < RANGE) {
+  while (d < range) {
     const gx = (x + c * d) * .25 | 0, gy = (y + s * d) * .25 | 0;
     if (gx < 0 || gy < 0 || gx >= GW || gy >= GH) return d;
     const room = half - dist[gy * GW + gx];
     if (room <= 0) return d;
     d += room > 3 ? room : 3;
   }
-  return RANGE;
+  return range;
 }
 
 // ---------- Neural net ----------
 // Weights are stored at full size and masked by what is unlocked, so an upgrade never erases learning.
-const RAYS = [0, -.6, .6, -1.35, 1.35, -.28, .28, -.95, .95], MAXR = RAYS.length, IN = MAXR + 3, MAXH = 14; // each neuron: the beams, speed, a constant, and the road ahead
+const RAYS = [0, -.6, .6, -1.35, 1.35, -.28, .28, -.95, .95], MAXR = RAYS.length, IN = MAXR + 4, MAXH = 14; // each neuron: the beams, speed, a constant, the next bend, the next gap
 const GENES = IN * MAXH + (MAXH + 1) * 2;
-function newBrain(r) { const g = new Float32Array(GENES); for (let i = 0; i < GENES; i++) g[i] = gauss(r) * .7; g[GENES - 1] = .6; return g; } // last gene: a learner that likes the throttle
-function think(b, net, car) { // fills car.inp, car.hid, car.out
-  const { inp, hid, out } = car, H = net.hidden, R = net.rays, speed = inp[MAXR], ahead = inp[MAXR + 1];
+function newBrain(r) { const g = new Float32Array(GENES); for (let i = 0; i < GENES; i++) g[i] = gauss(r) * .5; g[GENES - 1] = .6; return g; } // last gene: a learner that likes the throttle
+function think(b, net, car) { // fills car.hid and car.out from car.inp
+  const { inp, hid, out } = car, H = net.hidden, R = net.rays, speed = inp[MAXR], bend = inp[MAXR + 1], jump = inp[MAXR + 2];
   for (let h = 0, o = 0; h < H; h++, o += IN) {
     let s = 0;
     for (let i = 0; i < R; i++) s += inp[i] * b[o + i];
-    s += speed * b[o + MAXR] + b[o + MAXR + 1] + ahead * b[o + MAXR + 2];
+    s += speed * b[o + MAXR] + b[o + MAXR + 1] + bend * b[o + MAXR + 2] + jump * b[o + MAXR + 3];
     hid[h] = Math.tanh(s);
   }
   for (let k = 0; k < 2; k++) {
@@ -148,201 +168,59 @@ function mutate(p, r, amount) {
 function silence(b, from, to) { for (let k = 0; k < 2; k++) for (let h = from; h < to; h++) b[IN * MAXH + k * (MAXH + 1) + h] = 0; }
 function silenceRays(b, from, to) { for (let h = 0; h < MAXH; h++) for (let i = from; i < to; i++) b[h * IN + i] = 0; }
 
-function silenceSense(b) { for (let h = 0; h < MAXH; h++) b[h * IN + MAXR + 2] = 0; }
-// Brains from before the road sense have one weight less for each neuron.
-function widen(b) { const w = IN - 1, out = []; for (let h = 0; h < MAXH; h++) out.push(...b.slice(h * w, h * w + w), 0); return [...out, ...b.slice(MAXH * w)]; }
+const blend = (a, b, r) => { const u = .3 + .4 * r(); return a.map((x, i) => x * u + b[i] * (1 - u)); }; // a child of two drivers
+function silenceSense(b, k) { for (let h = 0; h < MAXH; h++) b[h * IN + MAXR + 2 + k] = 0; } // k: 0 bend, 1 jump
+// Brains from older versions have one or two weights less for each neuron. The new ones start at zero, so the driving stays the same.
+function widen(b) { const w = (b.length - (MAXH + 1) * 2) / MAXH, out = []; for (let h = 0; h < MAXH; h++) out.push(...b.slice(h * w, h * w + w), ...Array(IN - w).fill(0)); return [...out, ...b.slice(MAXH * w)]; }
 
 // ---------- Cars ----------
 function newCar(t, brain, i = t.start) {
-  return { brain, x: t.px[i], y: t.py[i], a: t.ang[i], v: 0, i, prog: 0, time: 0, best: 0, lap: 0, lapAt: 0, idle: 0, edge: 0, top: 0, alive: true, done: false,
-    mult: 0, saved: 0, gold: false, pet: false, made: 0, brakes: 0, base: (i - t.start + t.N) % t.N, shield: 0, inp: new Float32Array(MAXR + 2), hid: new Float32Array(MAXH), out: new Float32Array(2), rays: new Float32Array(MAXR) };
+  return { brain, x: t.px[i], y: t.py[i], a: t.ang[i], v: 0, i, prog: 0, time: 0, best: 0, lap: 0, lapAt: 0, idle: 0, edge: 0, top: 0, n: 0, gas: 0, jerk: 0, last: 0, off: 0, wait: 0, alive: true, done: false, why: '',
+    chain: 0, links: 0, kind: '', w: 1, saved: 0, mark: -1, shield: 0, gold: false, pet: false, made: 0, brakes: 0, cam: 0, got: 0, shots: null, base: (i - t.start + t.N) % t.N, near: 0,
+    inp: new Float32Array(MAXR + 3), hid: new Float32Array(MAXH), out: new Float32Array(2), rays: new Float32Array(MAXR) };
 }
-function drive(t, c, spec, steer, gas) {
-  c.v = clamp(c.v + (gas > 0 ? gas * spec.accel * (1 - c.v / spec.vmax) : gas * 260) * DT, 0, spec.vmax);
+function drive(t, c, spec, steer, gas, grip = spec.grip) {
+  c.v = clamp(c.v + (gas > 0 ? gas * spec.accel * (1 - c.v / spec.vmax) : gas * 260) * DT, 0, spec.vmax * 1.2); // a rocket can push past the top speed for a moment
   // Turning is limited by the steering lock when slow and by tyre grip when fast.
-  const turn = Math.min(c.v / 26, spec.grip / Math.max(c.v, 1));
+  const turn = Math.min(c.v / 26, grip / Math.max(c.v, 1));
   c.a += steer * turn * DT;
   c.x += Math.cos(c.a) * c.v * DT; c.y += Math.sin(c.a) * c.v * DT;
-  c.time += DT;
+  c.time += DT; c.n++;
   let bi = c.i, bd = 1e9;
   const px = t.px, py = t.py, N = t.N, x = c.x, y = c.y; for (let k = -3; k <= 4; k++) { let j = c.i + k; if (j < 0) j += N; else if (j >= N) j -= N; const u = x - px[j], v = y - py[j], d = u * u + v * v; if (d < bd) { bd = d; bi = j; } }
-  let step = bi - c.i; if (step > t.N / 2) step -= t.N; if (step < -t.N / 2) step += t.N;
+  let step = bi - c.i; if (step > N / 2) step -= N; if (step < -N / 2) step += N;
   c.i = bi; c.prog += step;
-  const off = Math.sqrt(bd); c.edge += off / t.half;
+  const off = Math.sqrt(bd); c.off = off / t.half; c.edge += c.off;
   if (c.prog > c.top) { c.top = c.prog; c.idle = 0; } else c.idle += DT;
-  const lap = Math.floor(c.top / t.N);
+  const lap = Math.floor(c.top / N);
   if (lap > c.lap) { const lt = c.time - c.lapAt; if (!c.best || lt < c.best) c.best = lt; c.lap = lap; c.lapAt = c.time; }
-  if (t.near[bi]) { const k = t.rocks[t.near[bi] - 1]; if ((k.x - x) ** 2 + (k.y - y) ** 2 < (k.r + 3) ** 2) return false; }
-  return off < t.half - 4;
+  if (t.near[bi]) { const k = t.rocks[t.near[bi] - 1]; if ((k.x - x) ** 2 + (k.y - y) ** 2 < (k.r + 3) ** 2) { c.why = 'rocks'; return false; } }
+  if (off < t.half - 4) return true; c.why = 'edge'; return false;
 }
-function driveAI(t, c, spec, net) {
-  for (let k = 0; k < net.rays; k++) { c.rays[k] = ray(t, c.x, c.y, c.a + RAYS[k]); c.inp[k] = c.rays[k] / (c.rays[k] + 45) * 3 - 1.5; }
-  c.inp[MAXR] = c.v / 100 - 1; if (net.sense) { const j = c.i + 5 + (c.v / 16 | 0); c.inp[MAXR + 1] = clamp((t.curv[j % t.N] + t.curv[(j + 4) % t.N]) * 55, -1.5, 1.5); }
+const NONE = [];
+// One tick of a car that thinks for itself. mv: where the traffic is now. False means it crashed; c.why says into what.
+function driveAI(t, c, spec, net, mv = NONE) {
+  const N = t.N, i0 = c.i, inp = c.inp, range = t.range === RANGE || (t.lit && t.lit[i0]) ? RANGE : Math.max(t.range, spec.beam), close = mv.length ? mv.filter(p => Math.abs(p.x - c.x) < 240 && Math.abs(p.y - c.y) < 240) : mv;
+  for (let k = 0; k < net.rays; k++) {
+    const a = c.a + RAYS[k]; let d = ray(t, c.x, c.y, a, range);
+    if (close.length) { const cs = Math.cos(a), sn = Math.sin(a); for (const p of close) { const dx = p.x - c.x, dy = p.y - c.y, al = dx * cs + dy * sn; if (al > 0 && al < d + p.r) { const o = dx * dx + dy * dy - al * al; if (o < p.r * p.r) d = Math.max(0, Math.min(d, al - Math.sqrt(p.r * p.r - o))); } } }
+    c.rays[k] = d; inp[k] = d / (d + 45) * 3 - 1.5;
+  }
+  inp[MAXR] = c.v / 100 - 1;
+  if (net.sense) { const j = i0 + 5 + (c.v / 16 | 0); inp[MAXR + 1] = clamp((t.curv[j % N] + t.curv[(j + 4) % N]) * 55, -1.5, 1.5); }
+  inp[MAXR + 2] = 0; if (net.jump && t.gapV) for (let k = 0; k < 22; k++) if (t.gap[(i0 + k) % N]) { inp[MAXR + 2] = 1.5 * (1 - k / 22) + .3; break; }
   think(c.brain, net, c);
-  return drive(t, c, spec, c.out[0], c.out[1]);
+  let g = t.grip[i0]; if (g < 1) g = 1 - (1 - g) * spec.slip; const w = t.wind[i0], steer = c.out[0], gas = c.out[1];
+  if (w) { c.x -= Math.sin(t.ang[i0]) * w * DT; c.y += Math.cos(t.ang[i0]) * w * DT; }
+  if (gas > .8) c.gas++; c.jerk += Math.abs(steer - c.last); c.last = steer;
+  if (!drive(t, c, spec, steer, gas * g, spec.grip * (g < 1 ? g : spec.dry) * (1 + spec.wing * c.v / spec.vmax))) return false;
+  if (t.slim[c.i] && c.off * t.half > t.half - 4 - t.slim[c.i]) { c.why = 'slim'; return false; }
+  if (t.gapV && c.i !== i0) for (let i = i0, k = 0; i !== c.i && k < 6; k++) { i = (i + 1) % N; if (t.gap[i]) { if (c.v < t.gapV) { c.why = 'gap'; return false; } c.jumped = c.v >= t.gapV * 1.2; } }
+  for (const p of close) if ((p.x - c.x) ** 2 + (p.y - c.y) ** 2 < (p.r + 3) ** 2) { c.why = 'traffic'; return false; }
+  return true;
 }
 
-// ---------- What you can buy ----------
-const METRE = .2, kmh = v => Math.round(v * METRE * 3.6); // one track unit is 20 cm, so a car is 4 m long
-const PLOTS = 12; // places on every lap where something can be built, in driving order
-const lv = (s, k) => s.tree[k] || 0, st = (s, k) => s.stars[k] || 0;
-const steps = (l, every = 25) => Math.pow(2, Math.floor(l / every)); // the doubling at every 25th level
-
-const WORLDS = [ // Each world pays four times the one before. grip: how the ground holds. tier: how quick the cup rivals are
-  { id: 'meadow',  name: 'Meadow',   shape: 'dunes',   grip: 1,    tier: 0,   note: 'Soft hills and long, easy bends.' },
-  { id: 'desert',  name: 'Desert',   shape: 'park',    grip: .96,  tier: 1.2, note: 'Tight turns between the rocks.' },
-  { id: 'harbour', name: 'Harbour',  shape: 'harbour', grip: 1,    tier: 2.4, note: 'A wandering road along the water.' },
-  { id: 'snow',    name: 'Snowfield',shape: 'flake',   grip: .88,  tier: 3.6, note: 'A slippery road shaped like a snowflake.' },
-  { id: 'city',    name: 'Night city',shape: 'blocks', grip: 1.05, tier: 4.8, note: 'Square corners under the street lights.' },
-  { id: 'forest',  name: 'Red forest',shape: 'snake',  grip: 1,    tier: 6,   note: 'One long snake through the autumn trees.' },
-  { id: 'volcano', name: 'Volcano',  shape: 'crater',  grip: .95,  tier: 7.2, note: 'Around the crater and back again.' },
-  { id: 'moon',    name: 'Moon',     shape: 'orbit',   grip: .9,   tier: 8.4, note: 'The longest road there is.' },
-];
-// Things to build beside the road. Every car that passes sets them off. need: the world that brings it.
-const BUILD = {
-  gate:   { name: 'Ticket gate',     need: 0, cost: 12, pay: 1,    why: 'Pays every time a car drives through.' },
-  stand:  { name: 'Grandstand',      need: 0, cost: 150, pay: 2,    why: 'Pays a little, and doubles what both neighbours pay.' },
-  ring:   { name: 'Multiplier ring', need: 1, cost: 5e3, pay: 12,    why: 'The car pays 30% more at every stop until its run ends. It adds up lap after lap.' },
-  pad:    { name: 'Boost pad',       need: 1, cost: 5e4, pay: 30,    why: 'Kicks the car forward. Faster cars pay more here.' },
-  pit:    { name: 'Pit stop',        need: 2, cost: 2e6, pay: 250,   why: 'Repairs the car: it survives its next crash.' },
-  sign:   { name: 'Big screen',      need: 3, cost: 2e8, pay: 900,   why: 'Pays up to 5 times more while you cheer.' },
-  arch:   { name: 'Lucky arch',      need: 4, cost: 2e10, pay: 900,   why: 'One car in ten wins 30 times the price.' },
-  dish:   { name: 'Data dish',       need: 5, cost: 2e12, pay: 12e3,  why: 'Pays, and collects data from passing cars.' },
-  echo:   { name: 'Echo tunnel',     need: 6, cost: 2e14, pay: 5e4,  why: 'Sets off the stop before it a second time. On plot 1 that is plot 12.' },
-};
-// The dock: always there, no last level except where the simulation has a limit.
-const DOCK = {
-  tickets: { name: 'Ticket price', cost: 10, k: 1.5, max: Infinity, show: (s, l) => '×' + short(ticket(l)), why: 'Everything on the road pays more. Doubles at every 25th level.' },
-  cars:    { name: 'More cars',    cost: 100, k: 10, max: 22, show: (s, l) => 8 + l * 2 + ' cars', why: 'More cars on the road. They also learn sooner.' },
-  crowd:   { name: 'Crowd',        cost: 60, k: 1.85, max: Infinity, show: (s, l) => short(fans(l)) + ' fans', why: 'Fans pay for every full lap, and make your cheers worth more. Doubles at every 10th level.' },
-  speed:   { name: 'Fast forward', cost: 600, k: 100,  max: 14, show: (s, l) => '×' + +(1 + l * .5).toFixed(1), why: 'Everything on the track happens faster.' },
-  tyres:   { name: 'Tyres',        cost: 400, k: 60,  max: 14, show: (s, l) => 210 + l * 42 + ' grip', why: 'Hold the road at higher speed. Helps in cup races.' },
-  engine:  { name: 'Engine',       cost: 600, k: 60,  max: 14, show: (s, l) => kmh(150 + l * 15) + ' km/h', why: 'A higher top speed. Helps in cup races.' },
-};
-const ticket = l => (1 + l * .25) * steps(l), fans = l => Math.round(20 * l * steps(l, 10));
-// Research, bought with data. x, y: place in the tree. p: the node it grows from. keep: survives a rebirth.
-const pct = (n, l) => '+' + Math.round(n * l * 100) + '%', times = (n, l) => '×' + short(Math.pow(n, l));
-const TREE = {
-  start:   { name: 'Notebook',        x: 0, y: 0, c: 0, max: 1, d: () => 'Every lesson gives data. Spend it here.' },
-  eyes:    { name: 'Sharper eyes',    x: 0, y: -1, p: 'start', c: 12, k: 9, max: 3, keep: 1, d: l => 3 + l * 2 + ' sensor beams', why: 'Your AI sees more of the road.' },
-  brain:   { name: 'Bigger brain',    x: 0, y: -2, p: 'eyes', c: 25, k: 5, max: 5, keep: 1, d: l => 4 + l * 2 + ' neurons', why: 'More room for driving skill. Nothing learned is lost.' },
-  width:   { name: 'Wider road',      x: 1, y: -2, p: 'eyes', c: 20, k: 4.5, max: 4, d: l => (52 + l * 4) * METRE + ' m wide', why: 'More room for mistakes, everywhere.' },
-  laps:    { name: 'Endurance',       x: -1, y: -2, p: 'eyes', c: 40, k: 8, max: 5, d: l => 2 + l + ' laps a run', why: 'A run lasts longer, so multipliers climb higher.' },
-  notes:   { name: 'Better notes',    x: 2, y: -3, p: 'tutor', c: 30, k: 3.2, max: 8, d: l => 'Data ×' + +(1 + l * .5).toFixed(1), why: 'More data from every lesson.' },
-  sense:   { name: 'Road sense',      x: 0, y: -3, p: 'brain', c: 400, k: 1, max: 1, keep: 1, d: l => l ? 'Feels the next bend coming' : 'Sees only what is near', why: 'A new sense: which way the road bends far ahead, before the beams can see it.' },
-  tutor:   { name: 'More teachers',   x: 1, y: -3, p: 'brain', c: 35, k: 6, max: 3, d: l => l + 1 + (l ? ' teachers a run' : ' teacher a run'), why: 'Tap more cars for the others to copy. A teacher earns double.' },
-  diploma: { name: 'Diploma',         x: -1, y: -4, p: 'sense', c: 900, k: 4, max: 5, d: l => `Each driver level pays +${4 + l * 2}%`, why: 'What your AI has learned is worth more.' },
-  style:   { name: 'Driving style',   x: 0, y: -4, p: 'sense', c: 2500, fork: [['Stunt show', 'A crash pays everything that car earned once more. Good with fast, wild cars.'], ['Honours', 'Driver levels pay double. Good with a careful AI.']] },
-  guard:   { name: 'Crash helmets',   x: -1, y: -3, p: 'brain', c: 120, k: 6, max: 3, d: l => l * 10 + '% survive', why: 'Some cars bounce off the wall and carry on.' },
-  study:   { name: 'Night classes',   x: 1, y: -4, p: 'sense', c: 200, k: 5, max: 4, d: l => pct(.25, l) + ' track speed', why: 'Everything on the track happens faster.' },
-  genius:  { name: 'Photographic memory', x: 2, y: -4, p: 'notes', c: 3e4, k: 1, max: 1, d: l => l ? 'Data also raises pay' : 'Not yet', why: 'Every tenfold of data collected pays 25% more.' },
-
-  price:   { name: 'Fair price',      x: 1, y: 0, p: 'start', c: 6, k: 2.6, max: 12, d: l => 'All pay ' + times(1.4, l), why: 'Everything pays more.' },
-  lap:     { name: 'Lap prizes',      x: 2, y: -1, p: 'price', c: 15, k: 2.8, max: 8, d: l => 'Laps pay ' + times(1.7, l), why: 'Fans pay more for each full lap.' },
-  gold:    { name: 'Golden cars',     x: 2, y: 0, p: 'price', c: 60, k: 3.6, max: 6, d: l => l * 1.5 + '% of cars', why: 'Golden cars pay 10 times as much at every stop.' },
-  gilt:    { name: 'Kind of gold',    x: 3, y: 0, p: 'gold', c: 500, fork: [['Rare treasure', 'Half as many golden cars, but each pays three times more and survives its first crash.'], ['Gold rush', 'Three times as many golden cars. Each pays 40% less.']] },
-  finish:  { name: 'Finish bonus',    x: 3, y: -1, p: 'lap', c: 90, k: 3.4, max: 6, d: l => 'Finishes pay ' + times(2, l), why: 'Finishing a new track pays more.' },
-  roads:   { name: 'Road plan',       x: 3, y: 1, p: 'bulk', c: 250, fork: [['Toll road', 'Everything you build pays double, but fans pay nothing for laps.'], ['Grand tour', 'Laps pay six times more, but everything you build pays half.']] },
-  bulk:    { name: 'Bulk discount',   x: 2, y: 1, p: 'price', c: 50, k: 4, max: 5, d: l => `Dock costs −${l * 6}%`, why: 'Everything in the dock is cheaper.' },
-  showroom: { name: 'Showroom',       x: 4, y: 0, p: 'gilt', c: 5e3, k: 5, max: 5, d: l => `Each car you own: +${l * 25}% pay`, why: 'Win cups and collect cars to make the most of it.' },
-
-  bricks:  { name: 'Cheap bricks',    x: -1, y: 0, p: 'start', c: 8, k: 3, max: 8, d: l => `Building −${l * 7}%`, why: 'Plots and buildings cost less.' },
-  craft:   { name: 'Good craft',      x: -2, y: 0, p: 'bricks', c: 18, k: 2.8, max: 10, d: l => 'Stops pay ' + times(1.5, l), why: 'Everything you build pays more.' },
-  mix:     { name: 'Mixed street',    x: -2, y: -1, p: 'bricks', c: 45, k: 3.5, max: 5, d: l => `+${15 + l * 7}% for each kind`, why: 'Every different kind of building along the road lifts all the others.' },
-  site:    { name: 'Town plan',       x: -3, y: -1, p: 'mix', c: 700, fork: [['Specialist', 'The kind you built most often pays three times more.'], ['Collector', 'The bonus for different kinds is doubled.']] },
-  rings:   { name: 'Stronger rings',  x: -3, y: 0, p: 'craft', c: 110, k: 4, max: 6, d: l => 'Rings give ' + pct(1, .3 + l * .1), why: 'Multiplier rings add more at each pass.' },
-  luck:    { name: 'Four-leaf clover', x: -3, y: 1, p: 'craft', c: 600, k: 5, max: 5, d: l => l * 50 + '% more wins', why: 'Lucky arches win more often.' },
-  deep:    { name: 'Deep foundations', x: -4, y: 0, p: 'rings', c: 8e3, k: 5, max: 6, d: l => pct(.5, l) + ' at each star', why: 'Buildings gain more every 10 levels.' },
-
-  voice:   { name: 'Louder voice',    x: 0, y: 1, p: 'start', c: 5, k: 2.4, max: 10, d: l => 'Cheers pay ×' + (1 + l * .5), why: 'Each cheer pays more.' },
-  stamina: { name: 'Stamina',         x: 0, y: 2, p: 'voice', c: 14, k: 3, max: 6, d: l => `Fades ${l * 12}% slower`, why: 'Excitement lasts longer after you stop.' },
-  frenzy:  { name: 'Longer frenzy',   x: 1, y: 2, p: 'voice', c: 35, k: 3.2, max: 6, d: l => 8 + l * 2 + ' seconds', why: 'A full meter sets off a frenzy. Make it last.' },
-  wild:    { name: 'Wilder frenzy',   x: 1, y: 3, p: 'frenzy', c: 150, k: 4, max: 6, d: l => 'Frenzy pays ×' + (3 + l * .5), why: 'Everything pays more during a frenzy.' },
-  song:    { name: 'Leading the crowd', x: 0, y: 4, p: 'mascot', c: 1500, fork: [['Choir', 'Mascots cheer as loudly as you do.'], ['Soloist', 'Your own cheers count three times, for pay and for the ring.']] },
-  mascot:  { name: 'Mascot',          x: 0, y: 3, p: 'stamina', c: 70, k: 4.5, max: 5, d: l => l ? l + (l > 1 ? ' cheers' : ' cheer') + ' a second' : 'Nobody yet', why: 'Cheers for you, all the time.' },
-  windy:   { name: 'Balloon season',  x: -1, y: 2, p: 'voice', c: 25, k: 3.2, max: 5, d: l => pct(.25, l) + ' balloons', why: 'Balloons drift past more often.' },
-  basket:  { name: 'Two baskets',     x: -1, y: 3, p: 'windy', c: 300, k: 1, max: 1, d: l => l ? 'Two gifts each time' : 'One gift each time', why: 'Every balloon carries two gifts.' },
-  anthem:  { name: 'Anthem',          x: 1, y: 4, p: 'wild', c: 1.2e4, k: 5, max: 5, d: l => 'Cheering pays ' + pct(.5, l) + ' more', why: 'Excitement lifts all pay further.' },
-};
-// Bought with stars. A rebirth never takes these away.
-const STARS = {
-  origin:  { name: 'Second wind',     x: 0, y: 0, c: 1, k: 1.6, max: 200, d: l => 'All pay ' + times(2, l), why: 'Everything pays more, forever.' },
-  purse:   { name: 'Pocket money',    x: 1, y: 0, p: 'origin', c: 1, k: 2.2, max: 8, d: l => l ? 'Start with ' + short(100 * Math.pow(12, l)) : 'Start with nothing', why: 'Credits in hand after each rebirth.' },
-  plots:   { name: 'Land rights',     x: 2, y: -.6, p: 'purse', c: 3, k: 2, max: 5, d: l => l + 1 + ' plots open', why: 'Plots that are open from the start.' },
-  fleet:   { name: 'Old friends',     x: 2, y: .6, p: 'purse', c: 3, k: 2, max: 5, d: l => '+' + l * 2 + ' cars at the start', why: 'Free levels of More cars after each rebirth.' },
-  tempo:   { name: 'Overclock',       x: 0, y: -1, p: 'origin', c: 3, k: 2.4, max: 6, d: l => pct(.25, l) + ' track speed', why: 'Everything on the track happens faster.' },
-  archive: { name: 'Archive',         x: -1, y: -1.4, p: 'tempo', c: 2, k: 2.2, max: 8, d: l => 'Data ' + times(1.6, l), why: 'More data from every lesson.' },
-  shelf:   { name: 'Bookshelf',       x: -2, y: -1.4, p: 'archive', c: 25, k: 1, max: 1, d: l => l ? 'Research is kept' : 'Research is lost', why: 'Your research tree survives a rebirth.' },
-  buyer:   { name: 'Pit crew',        x: 1, y: -1.4, p: 'tempo', c: 4, k: 1, max: 1, d: l => l ? 'Buys dock upgrades' : 'You buy by hand', why: 'Buys from the dock for you.' },
-  mason:   { name: 'Builders',        x: 2, y: -1.8, p: 'buyer', c: 8, k: 1, max: 1, d: l => l ? 'Raises your buildings' : 'You build by hand', why: 'Buys building levels for you.' },
-  scholar: { name: 'Librarian',       x: 3, y: -1.4, p: 'mason', c: 15, k: 1, max: 1, d: l => l ? 'Researches for you' : 'You choose research', why: 'Buys the cheapest research for you.' },
-  heart:   { name: 'Big heart',       x: 0, y: 1, p: 'origin', c: 2, k: 2, max: 8, d: l => 'Cheers and frenzies ' + times(1.2, l), why: 'Your cheering is worth more.' },
-  night:   { name: 'Night shift',     x: -1, y: 1.4, p: 'heart', c: 2, k: 2, max: 6, d: l => `${50 + l * 10}% pay for ${4 + l * 2} hours`, why: 'What the track earns while you are away.' },
-  gild:    { name: 'Gilded',          x: 1, y: 1.4, p: 'heart', c: 4, k: 2.3, max: 5, d: l => '+' + l + '% golden cars', why: 'Golden cars turn up more often.' },
-  fame:    { name: 'Fame',            x: -1, y: 0, p: 'origin', c: 3, k: 2.4, max: 8, d: l => 'Trophies give ' + (3 + l) + '% each', why: 'Every trophy raises your pay.' },
-  comet:   { name: 'Comet',           x: -2, y: 0, p: 'fame', c: 10, k: 2.6, max: 8, d: l => 'Rebirths give ' + pct(.25, l) + ' stars', why: 'More stars each time you start again.' },
-};
-// Seconds a crowd needs after a frenzy before cheers count fully again.
-const REST = 15;
-// Cars: won once, kept for good. One is driven at a time.
-const CARS = [
-  { id: 'hatch', name: 'Little hatchback', need: null, perk: 'Nothing special, but it is yours.' },
-  { id: 'buggy', name: 'Dune buggy',   need: 0, perk: 'Grip +12%', grip: 1.12 },
-  { id: 'van',   name: 'Ice cream van', need: 1, perk: 'Fans pay double for laps', lap: 2 },
-  { id: 'rally', name: 'Rally car',    need: 2, perk: 'Helmets work 50% more, grip +8%', guard: 1.5, grip: 1.08 },
-  { id: 'plough', name: 'Snow plough', need: 3, perk: 'All pay ×1.8', pay: 1.8 },
-  { id: 'taxi',  name: 'Night taxi',   need: 4, perk: 'Golden cars twice as often', gold: 2 },
-  { id: 'camper', name: 'Camper',      need: 5, perk: 'Data ×2', data: 2 },
-  { id: 'formula', name: 'Formula',    need: 6, perk: 'Top speed +10%, all pay ×2', vmax: 1.1, pay: 2 },
-  { id: 'rover', name: 'Moon rover',   need: 7, perk: 'All pay ×4', pay: 4 },
-];
-// At level 10 every building asks you to choose one of two. You can change your mind for free.
-const PERKS = {
-  gate: [['Express lane', 'Fast cars pay three times more.'], ['Family ticket', 'Pays 5% more for every car still driving.']],
-  stand: [['VIP boxes', 'Neighbours pay three times as much, not twice.'], ['Long stand', 'Reaches two stops on each side.']],
-  ring: [['Double ring', 'Adds twice as much.'], ['Golden ring', 'One car in twenty turns to gold.']],
-  pad: [['Rocket pad', 'A much harder kick, and double pay. Risky before a bend.'], ['Safety pad', 'Also protects the car from its next crash.']],
-  pit: [['Spare wheels', 'Protects from two crashes.'], ['Tune-up', 'The car pays 25% more at every stop until its run ends.']],
-  sign: [['Replays', 'Every car that passes fills the cheer ring a little.'], ['Neon', 'Always pays three times more, even when it is quiet.']],
-  arch: [['Jackpot', 'One car in fifty wins 400 times the price.'], ['Good odds', 'One car in four wins 15 times the price.']],
-  dish: [['Deep scan', 'Four times the data, but no pay.'], ['Broadcast', 'Pays 10% more for every driver level.']],
-  echo: [['Long echo', 'Sets off the two stops before it.'], ['Loud echo', 'The second time pays double.']],
-};
-const PERK_AT = 10;
-// What the AI can learn. Each is checked on the best car after a run, and pays data once.
-const LESSONS = [
-  ['bend', 'Take a bend', 'It got around the first corner.'], ['half', 'Half a lap', 'It drove halfway around the road.'], ['lap', 'A full lap', 'It came back to where it started.'], ['done', 'Finish a run', 'It drove every lap without a crash.'], ['rock', 'Avoid what is in the way', 'It saw something on the road and steered around it.'], ['brake', 'Use the brakes', 'It slows down for bends, because that works better.'], ['class', 'Teach the class', 'Half of all cars finished the same run.'], ['new', 'Drive an unknown road', 'It finished a new road on the first try.'],
-  ...[5, 10, 20, 30, 40, 50, 75].map(n => ['level' + n, 'Driver level ' + n, n > 60 ? 'It finished a road packed with things in the way.' : `It finished a road with ${n - 1} things in the way.`]),
-];
-const MILE = ['bend', 'lap', 'done', 'level5', 'level10', 'level20', 'level30', 'level50']; // lessons after which a copy of the brain is kept
-const FOCUS = { careful: { pace: 1, tidy: 4 }, balanced: { pace: 1, tidy: 2 }, fast: { pace: 3, tidy: 0 } }; // what a lesson rewards, on top of distance
-const RIVALS = ['Mabel', 'Otto', 'Priya'];
-// id, name, goal, how far along, target, icon
-const TROPHIES = [
-  ['first', 'First finish', 'Finish a track', s => s.allPassed, 1, 'flag'], ['ten', 'Regular', 'Finish 10 tracks', s => s.allPassed, 10, 'flag'], ['hundred', 'Road scholar', 'Finish 100 tracks', s => s.allPassed, 100, 'flag'], ['five', 'Well travelled', 'Finish 500 tracks', s => s.allPassed, 500, 'flag'],
-  ['race1', 'On the podium', 'Win the Meadow cup', s => s.cars.length - 1, 1, 'cup'], ['race5', 'Contender', 'Win 5 different cups', s => s.cars.length - 1, 5, 'cup'], ['race10', 'World champion', 'Win all 8 cups', s => s.cars.length - 1, 8, 'cup'], ['quick', 'Quick study', 'Finish a new track on its first run', s => s.quick, 1, 'brain'],
-  ['streak3', 'Warmed up', 'Finish 3 tracks quickly in a row', s => s.bestStreak, 3, 'speed'], ['streak10', 'On a roll', 'Finish 10 tracks quickly in a row', s => s.bestStreak, 10, 'speed'], ['streak25', 'Unstoppable', 'Finish 25 tracks quickly in a row', s => s.bestStreak, 25, 'speed'],
-  ['pop1', 'Pop', 'Catch a balloon', s => s.caught, 1, 'balloon'], ['pop20', 'Sharp eyes', 'Catch 20 balloons', s => s.caught, 20, 'balloon'],
-  ['rich1', 'Funded', 'Earn 10K in total', s => s.earned, 1e4, 'coin'], ['rich2', 'Millionaire', 'Earn 1M in total', s => s.earned, 1e6, 'coin'], ['rich3', 'Tycoon', 'Earn 1B in total', s => s.earned, 1e9, 'coin'], ['rich4', 'Mogul', 'Earn 1T in total', s => s.earned, 1e12, 'coin'], ['rich5', 'Beyond counting', 'Earn 1Qa in total', s => s.earned, 1e15, 'coin'], ['rich6', 'Out of this world', 'Earn 1Sx in total', s => s.earned, 1e21, 'coin'],
-  ['cheer1', 'Loud', 'Cheer 100 times', s => s.cheers, 100, 'cheer'], ['cheer2', 'Hoarse', 'Cheer 2,000 times', s => s.cheers, 2000, 'cheer'], ['fren1', 'Frenzy', 'Set off a frenzy', s => s.frenzies, 1, 'cheer'], ['fren2', 'Party animal', 'Set off 50 frenzies', s => s.frenzies, 50, 'cheer'],
-  ['build1', 'Builder', 'Build on 4 plots at once', s => s.plots.filter(Boolean).length, 4, 'gate'], ['build2', 'Full lap', 'Build on all 12 plots', s => s.plots.filter(Boolean).length, 12, 'gate'], ['build3', 'Skyscraper', 'Raise a building to level 50', s => Math.max(0, ...s.plots.map(p => p ? p.l : 0)), 50, 'gate'],
-  ['class', 'Rush hour', 'Have 30 cars on the road', s => carCount(s), 30, 'car'], ['gold1', 'Struck gold', 'See 10 golden cars', s => s.golds, 10, 'car'], ['max', 'Finished article', 'Fill one research node', s => Object.keys(TREE).filter(k => k !== 'start' && lv(s, k) >= TREE[k].max).length, 1, 'tree'],
-  ['re1', 'Second life', 'Rebirth once', s => s.rebirths, 1, 'star'], ['re5', 'Old soul', 'Rebirth 5 times', s => s.rebirths, 5, 'star'], ['re20', 'Timeless', 'Rebirth 20 times', s => s.rebirths, 20, 'star'],
-];
-// One goal at a time. Each pays a few minutes of income, or data.
-const GOALS = [
-  ['Build your first ticket gate', s => s.plots.filter(Boolean).length, 1, 0], ['Raise the ticket price 3 times', s => s.lv.tickets, 3, 0], ['Cheer 10 times', s => s.cheers, 10, 3], ['Open a second plot', s => s.open, 2, 0],
-  ['Buy your first research', s => Object.keys(s.tree).length - 1, 1, 0], ['Finish a track', s => s.allPassed, 1, 5], ['Raise a building to level 5', s => Math.max(0, ...s.plots.map(p => p ? p.l : 0)), 5, 3], ['Set off a frenzy', s => s.frenzies, 1, 6], ['Have 12 cars on the road', s => carCount(s), 12, 6], ['Finish 3 tracks', s => s.allPassed, 3, 10],
-  ['Win the Meadow cup', s => s.cars.length - 1, 1, 15], ['Travel to the Desert', s => s.world, 1, 0], ['Build a multiplier ring', s => s.plots.filter(p => p && p.k === 'ring').length, 1, 12], ['Open 4 plots', s => s.open, 4, 15], ['Buy 10 research levels', s => sum(s.tree) - 1, 10, 15], ['Catch 3 balloons', s => s.caught, 3, 15],
-  ['Win the Desert cup', s => s.cars.length - 1, 2, 30], ['Raise a building to level 20', s => Math.max(0, ...s.plots.map(p => p ? p.l : 0)), 20, 25], ['Reach the Harbour', s => s.world, 2, 25], ['Open 6 plots', s => s.open, 6, 30], ['Rebirth for the first time', s => s.rebirths, 1, 10], ['Buy 25 research levels', s => sum(s.tree) - 1, 25, 60], ['Win 4 different cups', s => s.cars.length - 1, 4, 100],
-  ['Reach level 100 in ticket price', s => s.lv.tickets, 100, 150], ['Open 9 plots', s => s.open, 9, 200], ['Win 6 different cups', s => s.cars.length - 1, 6, 400], ['Open all 12 plots', s => s.open, 12, 600], ['Win all 8 cups', s => s.cars.length - 1, 8, 1000],
-];
-const goalOf = s => { // the first one that is done, or else the first that is left; s.got holds later ones already paid
-  let left = -1; for (let i = s.goal; i < GOALS.length; i++) { if (s.got.includes(i)) continue; const done = GOALS[i][1](s) >= GOALS[i][2]; if (done || left < 0) left = i; if (done) break; }
-  if (left >= 0) { const [text, at, target, data] = GOALS[left]; return { i: left, text, at: Math.min(at(s), target), target, data }; } const n = s.goal - GOALS.length + 1, t = 10 * n * (n + 1) / 2 + 20; return { i: s.goal, text: `Finish ${t} tracks`, at: Math.min(s.allPassed, t), target: t, data: 500 * n }; };
-const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
-
-// ---------- Numbers derived from a save ----------
+// ---------- Numbers ----------
 const UNITS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
 function short(n) { // 1234 -> 1,234 and 12345678 -> 12.3M
   if (!(n < Infinity)) return '∞'; if (n < 1e4) return n < 10 && n % 1 ? String(+n.toFixed(n < 1 ? 2 : 1)) : Math.floor(n).toLocaleString('en-US');
@@ -350,306 +228,573 @@ function short(n) { // 1234 -> 1,234 and 12345678 -> 12.3M
   const text = v >= 100 ? String(Math.floor(v)) : v >= 10 ? String(Math.floor(v * 10) / 10) : v.toFixed(2).replace(/\.?0+$/, '');
   return text + (UNITS[e] || String.fromCharCode(97 + ((e - 12) / 26 | 0), 97 + (e - 12) % 26));
 }
-const carOf = s => CARS.find(c => c.id === s.car) || CARS[0], worldOf = s => WORLDS[s.world];
-const carCount = s => 8 + s.lv.cars * 2, laps = s => 2 + lv(s, 'laps'), width = s => 26 + lv(s, 'width') * 2;
-const spec = s => { const c = carOf(s), g = worldOf(s).grip * (c.grip || 1); return { vmax: (150 + s.lv.engine * 15) * (c.vmax || 1), accel: 110 + s.lv.engine * 12, grip: (210 + s.lv.tyres * 42) * g }; };
-const net = s => ({ rays: 3 + lv(s, 'eyes') * 2, hidden: 4 + lv(s, 'brain') * 2, sense: lv(s, 'sense') > 0 });
-const fork = (s, k) => lv(s, k) ? s.pick[k] || 0 : -1; // which side of a choice is taken, or -1
-const levelPay = s => 1 + s.level * (.04 + lv(s, 'diploma') * .02) * (fork(s, 'style') === 1 ? 2 : 1);
-const trackSpeed = (s, thrill = 0) => (1 + s.lv.speed * .5) * (1 + lv(s, 'study') * .25) * (1 + st(s, 'tempo') * .25) * (s.turbo > 0 ? 2 : 1) * (1 + thrill * .5);
-const allPay = s => Math.pow(4, s.world + s.tour * WORLDS.length) * ticket(s.lv.tickets) * Math.pow(1.4, lv(s, 'price')) * (1 + s.cars.length * lv(s, 'showroom') * .25) * levelPay(s) * Math.pow(2, st(s, 'origin')) * (1 + s.tro.length * (.03 + st(s, 'fame') * .01)) * (carOf(s).pay || 1)
-  * (lv(s, 'genius') ? 1 + .25 * Math.log10(1 + s.allData) : 1) * (s.rush > 0 ? 3 : 1);
-const dockCost = (s, k, l = s.lv[k]) => l >= DOCK[k].max ? Infinity : Math.ceil(DOCK[k].cost * Math.pow(DOCK[k].k, l) * (1 - lv(s, 'bulk') * .06));
-const cheap = s => 1 - lv(s, 'bricks') * .07;
-const PLOT_COST = [0, 250, 1.5e4, 1e6, 8e7, 6e9, 5e11, 4e13, 3e15, 2e17, 2e19, 2e21];
-const plotCost = s => s.open >= PLOTS ? Infinity : Math.ceil(PLOT_COST[s.open] * cheap(s));
-const levelCost = (s, k, l) => Math.ceil(BUILD[k].cost * Math.pow(1.66, l) * cheap(s)); // from level l to l + 1; l = 0 builds it
-const stars = l => Math.floor(l / 10); // a building doubles at each star
-const variety = s => { let n = 0; for (const k in BUILD) if (s.plots.some(p => p && p.k === k)) n++; return 1 + Math.max(0, n - 1) * (.15 + lv(s, 'mix') * .07) * (fork(s, 'site') === 1 ? 2 : 1); }; // different kinds along one road lift each other
-const stopPay = (s, i) => { // what one ordinary car pays at plot i, before what it carries
-  const p = s.plots[i]; if (!p) return 0; let by = 0; for (const d of [-2, -1, 1, 2]) { const q = s.plots[(i + d + PLOTS) % PLOTS]; if (q && q.k === 'stand' && (d * d === 1 || q.perk === 1)) by += q.perk === 0 ? 2 : 1; }
-  const own = fork(s, 'site') === 0 && p.k === mostly(s) ? 3 : 1, road = [.5, 2, 1][fork(s, 'roads') < 0 ? 2 : 1 - fork(s, 'roads')];
-  return BUILD[p.k].pay * p.l * Math.pow(2 + lv(s, 'deep') * .5, stars(p.l)) * Math.pow(1.5, lv(s, 'craft')) * (1 + by) * variety(s) * own * road;
+
+// ---------- What there is ----------
+const METRE = .2, kmh = v => Math.round(v * METRE * 3.6); // one track unit is 20 cm, so a car is 4 m long
+const PLOTS = 12, HALF = 30, MAXL = 12; // places on every lap for a stop, in driving order; half the road's width; the last hazard level
+const lv = (s, k) => s.tree[k] || 0, fork = (s, k) => lv(s, k) ? s.pick[k] || 0 : -1; // fork: which side of a choice is taken, or -1
+const steps = (l, every) => Math.pow(2, Math.floor(l / every));
+const times = n => '×' + short(+n.toFixed(2)), pc = n => Math.round(n * 100) + '%';
+
+const WORLDS = [ // each world pays 25 times the one before and brings its own hazard. cup: the hazard level its cup asks for
+  { id: 'meadow',  name: 'Meadow',     shape: 'dunes',   haz: 'rain',    cup: 5, note: 'Soft hills and long, easy bends.' },
+  { id: 'desert',  name: 'Desert',     shape: 'park',    haz: 'slim',    cup: 4, note: 'Tight turns between sandstone walls.' },
+  { id: 'harbour', name: 'Harbour',    shape: 'harbour', haz: 'traffic', cup: 4, note: 'A busy road along the water.' },
+  { id: 'snow',    name: 'Snowfield',  shape: 'flake',   haz: 'ice',     cup: 5, note: 'A slippery road shaped like a snowflake.' },
+  { id: 'city',    name: 'Night city', shape: 'blocks',  haz: 'night',   cup: 5, note: 'Square corners in the dark.' },
+  { id: 'forest',  name: 'Red forest', shape: 'snake',   haz: 'wind',    cup: 6, note: 'One long snake through windy autumn trees.' },
+  { id: 'volcano', name: 'Volcano',    shape: 'crater',  haz: 'gap',     cup: 6, note: 'Around the crater, over the cracks.' },
+  { id: 'moon',    name: 'Moon',       shape: 'orbit',   haz: 'rocks',   cup: 5, note: 'The longest road there is, full of rocks.' },
+];
+// w: how much each level adds to the road's pay
+const HAZ = {
+  rain:    { n: 'Rain',     w: .15, d: 'The whole road is slippery. Higher levels are wetter.' },
+  slim:    { n: 'Narrows',  w: .15, d: 'The road gets narrow in places.' },
+  traffic: { n: 'Traffic',  w: .225, d: 'Slow cars share the road. Touching one is a crash.' },
+  ice:     { n: 'Ice',      w: .175, d: 'Patches of ice, mostly in the bends.' },
+  night:   { n: 'Night',    w: .125, d: 'It is dark. Your cars see only a short way ahead.' },
+  wind:    { n: 'Wind',     w: .213, d: 'Gusts push the cars sideways.' },
+  gap:     { n: 'Jumps',    w: .2, d: 'Gaps in the road. A car that is too slow falls in.' },
+  rocks:   { n: 'Rocks',    w: .25, d: 'Rocks lie on the road. Touching one is a crash.' },
 };
-const mostly = s => { let best = null, n = 0; for (const k in BUILD) { let m = 0; for (const p of s.plots) if (p && p.k === k) m++; if (m > n) { n = m; best = k; } } return best; };
-const lapPay = s => [0, 6, 1][fork(s, 'roads') < 0 ? 2 : fork(s, 'roads')] * (2 + fans(s.lv.crowd) * .25) * Math.pow(1.7, lv(s, 'lap')) * (carOf(s).lap || 1);
-const finishPay = s => 60 * Math.pow(2, lv(s, 'finish')) * (1 + s.world * .5) * (1 + .1 * Math.min(s.streak, 10));
-const goldPay = s => [30, 6, 10][fork(s, 'gilt') < 0 ? 2 : fork(s, 'gilt')], goldChance = s => [.5, 3, 1][fork(s, 'gilt') < 0 ? 2 : fork(s, 'gilt')] * (lv(s, 'gold') * .015 + st(s, 'gild') * .01) * (carOf(s).gold || 1);
-const heart = s => Math.pow(1.2, st(s, 'heart'));
-const thrillPay = (s, thrill) => 1 + thrill * (1 + lv(s, 'anthem') * .5);
-const frenzyPay = s => (3 + lv(s, 'wild') * .5) * heart(s);
-const cheerPay = s => (Math.max(1, .25 * s.lv.tickets) * (1 + lv(s, 'voice') * .5) * heart(s) + s.rate * .01 * (1 + lv(s, 'voice') * .1) * (1 + st(s, 'heart') * .1)) * (1 + Math.min(1, s.lv.crowd * .01));
-const dataMult = s => (1 + lv(s, 'notes') * .5) * Math.pow(1.6, st(s, 'archive')) * (carOf(s).data || 1) * Math.pow(1.35, s.world) * Math.pow(1.4, s.tour);
-for (const k in TREE) if (TREE[k].fork) Object.assign(TREE[k], { max: 1, k: 1, d: l => l ? 'Chosen' : 'Choose one of two', why: 'Two ways to play. Change your mind any time, for free.' });
-const treeCost = (s, k) => lv(s, k) >= TREE[k].max ? Infinity : Math.ceil(TREE[k].c * Math.pow(TREE[k].k || 1, lv(s, k)));
-const starCost = (s, k) => st(s, k) >= STARS[k].max ? Infinity : Math.ceil(STARS[k].c * Math.pow(STARS[k].k || 1, st(s, k)));
-const seen = (s, k) => k === 'start' || lv(s, TREE[k].p) > 0 || lv(s, k) > 0, starSeen = (s, k) => !STARS[k].p || st(s, STARS[k].p) > 0;
-const starGain = s => s.run < 1e8 ? 0 : Math.floor(Math.pow(Math.log10(s.run) - 6, 2) / 3 * (1 + st(s, 'comet') * .25));
-const cupFee = s => { if (s.paid) return 0; const n = s.world + s.tour * WORLDS.length; return Math.min(1e300, 1e4 * Math.pow(10, 4.4 * Math.min(n, 8) + 2.5 * Math.max(0, n - 8))); }; // paid once in each world
-const awayTerms = s => ({ share: .5 + st(s, 'night') * .1, hours: 4 + st(s, 'night') * 2 });
-const rivalSpec = (l, i) => { const k = 1 - (2 - i) * .07; return { vmax: (134 + l * 17) * k, accel: 100 + l * 13, grip: (165 + l * 48) * k }; };
-const tierOf = s => Math.min(12, worldOf(s).tier + s.tour * 1.5);
+// Pay is written in tickets. One ticket is what the plot is worth, times the ticket price and everything else.
+const STOPS = {
+  gate:   { n: 'Gate',        need: null,     d: 'Pays 2 tickets.', alt: [['Express', 'Pays 3 tickets when the car is close to top speed, else 2.'], ['Family', 'Pays 0.05 tickets more for each car still driving.']] },
+  stand:  { n: 'Grandstand',  need: 'stand',  d: 'Pays 1 ticket. Both neighbours pay 100% more.', alt: [['VIP boxes', 'Both neighbours pay 150% more.'], ['Long stand', 'Two stops on each side pay 60% more.']] },
+  ring:   { n: 'Ring',        need: 'ring',   d: 'Pays 1 ticket and adds 0.2 to the car\'s chain. A chain can reach ×4.', alt: [['Double ring', 'Adds 0.4 to the chain, but pays nothing.'], ['Safe ring', 'The car keeps its chain when a shield saves it.']] },
+  rocket: { n: 'Rocket',      need: 'rocket', d: 'Pays 2 tickets and kicks the car forward.', alt: [['Afterburner', 'Pays 4 tickets and kicks much harder.'], ['Soft start', 'Does not kick just before a bend.']] },
+  pit:    { n: 'Pit stop',    need: 'pit',    d: 'Pays 1 ticket and gives a shield against one crash.', alt: [['Spare wheels', 'A car can carry two shields.'], ['Tune-up', 'A car without a scratch gets 0.3 more chain.']] },
+  arch:   { n: 'Lucky arch',  need: 'arch',   d: '1 car in 5 wins 10 tickets. The others get nothing.', alt: [['Jackpot', '1 car in 50 wins 120 tickets.'], ['Good odds', '1 car in 2 wins 4 tickets.']] },
+  bell:   { n: 'Bell',        need: 'bell',   d: 'Does what the stop before it does, once more.', alt: [['Far bell', 'Repeats the stop two places back.'], ['Loud bell', 'Repeats only the pay, 50% louder.']] },
+  dish:   { n: 'Data dish',   need: 'dish',   d: 'Pays 1 ticket. Learning gives 30% more ideas.', alt: [['Deep dish', 'Learning gives 60% more ideas, but it pays nothing.'], ['Live show', 'Pays 0.3 tickets more for each hazard on the road.']] },
+  lamp:   { n: 'Lamp',        need: 'lamp',   d: 'Pays 1 ticket, 3 at night. Cars see well near it.', alt: [['Tall lamp', 'Lights twice as much road.'], ['Neon', 'Pays 2 tickets by day too.']] },
+  magnet: { n: 'Magnet',      need: 'magnet', d: 'Pays 1 ticket. Picks up coins that crashes spilled in the quarter lap before it.', alt: [['Wide magnet', 'Reaches half a lap back.'], ['Refiner', 'Spilled coins are worth 50% more.']] },
+  twin:   { n: 'Twin tunnel', need: 'twin',   d: 'Pays 1 ticket. Once a run, a changed copy of the car drives out and pays 25%.', alt: [['Bold twin', 'The copy is changed a lot and pays 40%.'], ['Loyal twin', 'The copy drives exactly like the car.']] },
+  camera: { n: 'Camera',      need: 'camera', d: 'Pays 1 ticket, and 1 more for each different skill the car showed since the last camera.', alt: [['Close-up', 'The last skill counts three times.'], ['Archive', 'The car takes one skill along to the next camera.']] },
+};
+const ALT_AT = 10, PER_KIND = 3;
+// Two stops that work together when b comes right after a.
+const REACT = [
+  { a: 'rocket', b: 'stand',  n: 'Big jump',     d: 'The grandstand pays 4 tickets.' },
+  { a: 'lamp',   b: 'camera', n: 'Night shot',   d: 'Skills count twice at the camera.' },
+  { a: 'arch',   b: 'bell',   n: 'Double luck',  d: 'When the bell loses at the arch, it tries again.' },
+  { a: 'camera', b: 'gate',   n: 'Photo finish', d: 'The gate also pays what the camera paid.' },
+  { a: 'pit',    b: 'rocket', n: 'Full service', d: 'The rocket pays 3 tickets, and a car can carry two shields.' },
+  { a: 'ring',   b: 'twin',   n: 'Two rings',    d: 'The copy pays 50%.' },
+  { a: 'bell',   b: 'stand',  n: 'Encore call',  d: 'The grandstand pays 1 ticket more, and each car fills the cheer ring a little.' },
+  { a: 'lamp',   b: 'dish',   n: 'Night school', d: 'The dish gives 60% more ideas.' },
+  { a: 'magnet', b: 'arch',   n: 'Treasure',     d: 'A win at the arch pays the coins just picked up 10 times.' },
+  { a: 'ring',   b: 'gate',   n: 'Toll',         d: 'The gate pays 0.1 tickets more for each link in the chain, up to 2.' },
+];
+// What cars can do. n: name. pay: in tickets, while equipped.
+const SKILLS = {
+  flat:   { n: 'Flat out',     pay: 6,   d: 'Hold top speed for 1.5 seconds. Equipped, it also teaches your cars to press harder.' },
+  late:   { n: 'Late brake',   pay: 2,   d: 'Brake at the last moment and make the bend.' },
+  corner: { n: 'Corner speed', pay: 1.5, d: 'Take a whole bend fast.' },
+  thread: { n: 'Threading',    pay: 3,   d: 'Pass a rock or a slow car very closely.' },
+  clean:  { n: 'Clean lap',    pay: 5,   d: 'Drive a full lap without going near the edge.' },
+  over:   { n: 'Overtake',     pay: 2,   d: 'Pass another car.' },
+  rain:   { n: 'Rain hands',   pay: 1.5, d: 'Take a wet bend at the limit.' },
+  ice:    { n: 'Ice dance',    pay: 4,   d: 'Cross a whole patch of ice fast.' },
+  night:  { n: 'Night eyes',   pay: 1.5, d: 'Take a bend fast in the dark.' },
+  air:    { n: 'Air time',     pay: 2,   d: 'Jump a gap with speed to spare.' },
+};
+const RANKS = [50, 1000, 10000], RANK_PAY = [1, 1, 1.5, 2], RANK_IDEAS = [10, 30, 90];
+const rankOf = n => RANKS.filter(x => n >= x).length;
+const COACH = { flat: 'Full throttle', smooth: 'Smooth hands', edge: 'Use the edge', tidy: 'Stay in the middle' };
+
+// The upgrade tree. b: branch (D driver, R road, S show, G garage, I endless, P star). cur: c coins, i ideas, s stars. at: price of each level, or c and k: first price and growth.
+const TREE = {}, node = (b, cur, id, n, p, price, max, d, fx, choice) => TREE[id] = { n, d, b, p, cur, max, fx, ...(Array.isArray(price) ? { at: price } : { c: price, k: 1 }), ...(choice ? { fork: choice } : {}) }, grow = (id, k) => TREE[id].k = k;
+const has = l => l ? 'Yours' : 'Not yet', ticket = l => (1 + l * .1) * steps(l, 25), fans = l => 2 + l * .5 * steps(l, 10);
+node('I', 'c', 'tickets', 'Ticket price', null, 10, Infinity, 'Every stop pays more. Doubles at every 25th level.', l => times(ticket(l))); grow('tickets', 1.16);
+node('I', 'c', 'crowd', 'Crowd', null, 60, Infinity, 'Fans pay tickets for every full lap. Doubles at every 10th level.', l => short(fans(l)) + ' tickets a lap'); grow('crowd', 1.4);
+node('I', 'c', 'cars', 'More cars', 'tickets', [150, 4000, 1.5e6, 1e8, 1e10, 1e13, 1.5e16, 2e19, 8e22, 8e24, 3e28, 4e29], 12, 'Two more cars on the road. More cars also learn sooner.', l => 10 + l * 2 + ' cars');
+node('I', 'c', 'land', 'More land', 'tickets', [150, 2e4, 6e5, 2e7, 2e9, 4e11, 5e14, 1e17, 1e21, 1.5e24, 2e28], PLOTS - 1, 'Opens one more plot for a stop.', l => l + 1 + (l ? ' plots' : ' plot'));
+node('I', 'c', 'clock', 'Fast clock', 'cars', [3e4, 2e8, 2e13, 2e19, 8e24, 2e29], 6, 'Everything on the road happens faster.', l => times(1 + l * .5));
+node('I', 'c', 'laps', 'Endurance', 'clock', [8e11, 8e23, 1.5e30], 3, 'Each run lasts one more lap.', l => l + 2 + ' laps');
+node('D', 'i', 'exam', 'Practice roads', null, 8, 8, 'After each run the 8 best drivers practise on one more hidden road.', l => l + (l === 1 ? ' road' : ' roads')); grow('exam', 1.7);
+node('D', 'i', 'teach', 'Teacher', 'exam', 6, 1, 'Tap a car. Many in the next class copy it.', has);
+node('D', 'i', 'brain', 'Bigger brain', 'exam', 15, 5, 'Two more neurons to think with. Nothing learned is lost.', l => 4 + l * 2 + ' neurons'); grow('brain', 2.2);
+node('D', 'i', 'eyes', 'Sharper eyes', 'brain', 40, 3, 'Two more beams to see the road with.', l => 3 + l * 2 + ' beams'); grow('eyes', 4);
+node('D', 'i', 'hard', 'Hard spot', 'teach', 15, 1, 'Send the class to practise where most cars crash.', has);
+node('D', 'i', 'skill', 'Skill slot', 'teach', 12, 5, 'Equip one more skill. Equipped skills pay each time a car shows them.', l => l + (l === 1 ? ' slot' : ' slots')); grow('skill', 3);
+node('D', 'i', 'coach', 'Coaching', 'skill', 12, 4, 'Points that change how your cars like to drive.', l => (l ? 2 + l * 2 : 0) + ' points'); grow('coach', 2.2);
+node('D', 'i', 'bend', 'Bend sense', 'brain', 60, 1, 'Your cars feel the next bend before they see it.', has);
+node('D', 'i', 'jump', 'Jump sense', 'bend', 90, 1, 'Your cars feel a gap in the road before they reach it.', has);
+node('D', 'i', 'rewind', 'Rewind', 'hard', 120, 1, 'For 2 runs, each wreck tries again from 2.5 seconds earlier with a changed brain. Then it rests for 60 seconds.', has);
+node('D', 'i', 'nerve', 'Nerve', 'eyes', 50, 1, 'Decide how different new drivers are.', has, [['Wild', 'New drivers change a lot. Good when learning is stuck.'], ['Gentle', 'New drivers change a little. Good for polishing.']]);
+node('D', 'i', 'family', 'Family book', 'coach', 100, 1, 'Save up to three champions with what they are good at.', has);
+node('D', 'i', 'breed', 'Breeding', 'family', 250, 1, 'Many in the next class are a mix of two saved champions.', has);
+node('D', 'i', 'home', 'Homework', 'rewind', 350, 1, 'When you come back, your cars catch up with up to 300 hidden practice drives.', has);
+node('R', 'c', 'slots', 'Recipe slot', null, [5e7, 3e15, 3e23, 2e28, 2e30], 5, 'Switch on one more hazard at the same time. Every hazard raises all pay.', l => l + 1 + (l ? ' hazards' : ' hazard'));
+node('R', 'c', 'wall', 'The wall', 'slots', 3e9, 1, 'Crashes at the worst corner add up to a prize for the first car that gets through.', has);
+node('R', 'c', 'reroll', 'New road', 'slots', 1e14, 1, 'Ask for another road, once per road.', has);
+node('R', 'c', 'luck3', 'Hat-trick', 'wall', 1e20, 1, 'Three roads in a row finished on the first run start a frenzy.', has);
+node('R', 'c', 'dare', 'Pressure', 'reroll', 2e24, 1, 'Decide how fast roads get harder.', has, [['Dare', 'Hazards stay strong. More pay, more crashes.'], ['Calm', 'Hazards ease off sooner. Less pay, more finishes.']]);
+node('R', 'c', 'length', 'Road length', 'dare', 6e29, 1, 'Decide how long a run is.', has, [['Sprint', 'A run is 1 lap, and everything pays ×3.'], ['Marathon', 'A run has 1 more lap.']]);
+node('S', 'c', 'stand', 'Grandstand', null, 250, 1, 'A new stop. It doubles what both neighbours pay.', has);
+node('S', 'c', 'frenzy', 'Frenzy', 'stand', 6e4, 1, 'Fill the cheer ring, then tap it: all pay ×3 for 8 seconds.', has);
+node('S', 'c', 'ring', 'Ring', 'stand', 4e5, 1, 'A new stop. It grows the car\'s chain, so later stops pay more.', has);
+node('S', 'c', 'arch', 'Lucky arch', 'ring', 3e12, 1, 'A new stop. A few cars win big.', has);
+node('S', 'c', 'album', 'Rumours', 'ring', 6e15, 1, 'Shows one half of a pair of stops you have not found yet.', has);
+node('S', 'c', 'mood', 'Mood', 'frenzy', 2e16, 1, 'Decide what kind of crowd you want.', has, [['Loud', 'A frenzy pays ×5, but lasts 5 seconds.'], ['Loyal', 'The cheer ring empties 70% slower.']]);
+node('S', 'c', 'bell', 'Bell', 'arch', 1e19, 1, 'A new stop. It repeats the stop before it.', has);
+node('S', 'c', 'magnet', 'Magnet', 'arch', 4e21, 1, 'A new stop. It picks up the coins that crashes spill.', has);
+node('S', 'c', 'camera', 'Camera', 'bell', 1.5e28, 1, 'A new stop. It pays for skills.', has);
+node('S', 'c', 'wave', 'Wave', 'mood', 3e28, 1, 'Starting a frenzy sets off every stop once.', has);
+node('S', 'c', 'twin', 'Twin tunnel', 'camera', 5e29, 1, 'A new stop. A copy of the car drives out.', has);
+node('S', 'c', 'encore', 'Encore', 'wave', 5e30, 1, 'Each finish makes a frenzy 4 seconds longer, up to 3 times.', has);
+node('S', 'c', 'wreck', 'Crash show', 'twin', 5e31, 1, 'Decide what a crash means.', has, [['Fireworks', 'Crashes spill everything the car earned. A magnet can pick it all up.'], ['Safety', 'Crashes spill nothing. The finish bonus is half as big again.']]);
+node('G', 'c', 'rocket', 'Rocket', null, 8e7, 1, 'A new stop. It kicks cars forward.', has);
+node('G', 'c', 'pit', 'Pit stop', 'rocket', 1e11, 1, 'A new stop. It gives cars a shield.', has);
+node('G', 'c', 'tyres', 'Tyres', 'rocket', 8e17, 1, 'Pick one of two sets of tyres.', has, [['Soft', '15% more grip, 7% less top speed.'], ['Studs', 'Rain and ice take 30% less grip. Dry roads give 10% less.']]);
+node('G', 'c', 'dish', 'Data dish', 'pit', 8e22, 1, 'A new stop. It brings more ideas.', has);
+node('G', 'c', 'lamp', 'Lamp', 'pit', 3e24, 1, 'A new stop. It lights the road and pays well at night.', has);
+node('G', 'c', 'engine', 'Engine', 'tyres', 1.5e26, 1, 'Pick one of two engines.', has, [['Big', '10% more top speed.'], ['Light', '40% more acceleration.']]);
+node('G', 'c', 'bumper', 'Bumper', 'engine', 2e28, 1, 'Every car survives its first crash of the run.', has);
+node('G', 'c', 'roof', 'Roof', 'engine', 8e28, 1, 'Decide what goes on the roof.', has, [['Lamps', 'Cars see further at night.'], ['Wing', 'Up to 30% more grip at high speed.']]);
+node('G', 'c', 'paint', 'Gold paint', 'roof', 1.5e30, 1, '1 car in 25 is golden and pays ×5.', has);
+node('G', 'c', 'tow', 'Tow truck', 'bumper', 1.5e31, 1, 'Once a run, a wreck gets back on the road and drives on for half pay.', has);
+node('P', 's', 'fame', 'Fame', null, 1, Infinity, 'All pay doubles, forever.', l => times(Math.pow(2, l))); grow('fame', 1.4);
+node('P', 's', 'mech', 'Mechanic', 'fame', 2, 1, 'Buys ticket price and crowd for you, with up to a fifth of your coins.', has);
+node('P', 's', 'mason', 'Builder', 'mech', 3, 1, 'Raises your plots for you, with up to a fifth of your coins.', has);
+node('P', 's', 'trainer', 'Coach', 'mech', 4, 1, 'Practises the hard spot for you, and uses Rewind when it is ready.', has);
+node('P', 's', 'start', 'Head start', 'fame', 3, 3, 'Ticket price starts higher after a rebirth.', l => 'level ' + l * 25); grow('start', 2);
+node('P', 's', 'night', 'Night shift', 'start', 3, 4, 'Earn more, and for longer, while you are away.', l => pc(.5 + l * .1) + ' for ' + (4 + l * 2) + ' hours'); grow('night', 2);
+node('P', 's', 'ghost', 'Ghost', 'trainer', 6, 1, 'An old champion drives along and pays ×3.', has);
+const NEWSTOP = Object.keys(STOPS).filter(k => STOPS[k].need);
+
+// Seconds a crowd needs after a frenzy before cheers count fully again.
+const REST = 15;
+// Cars: looks only. One is won in each cup.
+const CARS = [['hatch', 'Little hatchback'], ['buggy', 'Dune buggy'], ['van', 'Ice cream van'], ['rally', 'Rally car'], ['plough', 'Snow plough'], ['taxi', 'Night taxi'], ['camper', 'Camper'], ['formula', 'Formula'], ['rover', 'Moon rover']].map(([id, name], i) => ({ id, name, need: i ? i - 1 : null }));
+const RIVALS = ['Mabel', 'Otto', 'Priya'];
+const built = s => s.plots.filter(Boolean), high = s => Math.max(0, ...built(s).map(p => p.l)), hazTop = s => Math.max(0, ...Object.values(s.haz).map(h => h.l)), nodes = s => Object.keys(s.tree).filter(k => lv(s, k) > 0).length;
+// id, name, goal, how far along, target, icon
+const TROPHIES = [
+  ['first', 'First finish', 'Finish a road', s => s.allPassed, 1, 'flag'], ['ten', 'Regular', 'Finish 10 roads', s => s.allPassed, 10, 'flag'], ['hundred', 'Road scholar', 'Finish 100 roads', s => s.allPassed, 100, 'flag'], ['five', 'Well travelled', 'Finish 500 roads', s => s.allPassed, 500, 'flag'],
+  ['race1', 'On the podium', 'Win the Meadow cup', s => s.cars.length - 1, 1, 'cup'], ['race5', 'Contender', 'Win 5 different cups', s => s.cars.length - 1, 5, 'cup'], ['race10', 'World champion', 'Win all 8 cups', s => s.cars.length - 1, 8, 'cup'], ['quick', 'Quick study', 'Finish a new road on its first run', s => s.quick, 1, 'brain'],
+  ['streak3', 'Warmed up', 'Finish 3 roads in a row on the first run', s => s.bestStreak, 3, 'speed'], ['streak10', 'On a roll', 'Finish 10 roads in a row on the first run', s => s.bestStreak, 10, 'speed'], ['streak25', 'Unstoppable', 'Finish 25 roads in a row on the first run', s => s.bestStreak, 25, 'speed'],
+  ['pop1', 'Pop', 'Catch a balloon', s => s.caught, 1, 'balloon'], ['pop20', 'Sharp eyes', 'Catch 20 balloons', s => s.caught, 20, 'balloon'],
+  ['rich1', 'Funded', 'Earn 10K in total', s => s.earned, 1e4, 'coin'], ['rich2', 'Millionaire', 'Earn 1M in total', s => s.earned, 1e6, 'coin'], ['rich3', 'Tycoon', 'Earn 1B in total', s => s.earned, 1e9, 'coin'], ['rich4', 'Mogul', 'Earn 1T in total', s => s.earned, 1e12, 'coin'], ['rich5', 'Beyond counting', 'Earn 1Qa in total', s => s.earned, 1e15, 'coin'], ['rich6', 'Out of this world', 'Earn 1Sx in total', s => s.earned, 1e21, 'coin'],
+  ['cheer1', 'Loud', 'Cheer 100 times', s => s.cheers, 100, 'cheer'], ['cheer2', 'Hoarse', 'Cheer 2,000 times', s => s.cheers, 2000, 'cheer'], ['fren1', 'Frenzy', 'Set off a frenzy', s => s.frenzies, 1, 'cheer'], ['fren2', 'Party animal', 'Set off 50 frenzies', s => s.frenzies, 50, 'cheer'],
+  ['build1', 'Builder', 'Have 4 stops on your street', s => built(s).length, 4, 'gate'], ['build2', 'Full lap', 'Have 12 stops on your street', s => built(s).length, 12, 'gate'], ['build3', 'Skyscraper', 'Raise a plot to level 50', high, 50, 'gate'],
+  ['pair1', 'Good neighbours', 'Find a pair of stops that work together', s => s.found.length, 1, 'gate'], ['pair10', 'Matchmaker', 'Find all 10 pairs', s => s.found.length, 10, 'gate'], ['skill1', 'Show-off', 'Discover 5 skills', s => Object.keys(s.skills).length, 5, 'brain'], ['skill2', 'Master class', 'Bring a skill to the top rank', s => Math.max(0, ...Object.values(s.skills).map(k => rankOf(k.n))), 3, 'brain'],
+  ['haz5', 'Tough tyres', 'Reach level 5 in a hazard', hazTop, 5, 'brain'], ['haz10', 'Bring it on', 'Reach level 10 in a hazard', hazTop, 10, 'brain'],
+  ['class', 'Rush hour', 'Have 30 cars on the road', s => carCount(s), 30, 'car'], ['gold1', 'Struck gold', 'See 10 golden cars', s => s.golds, 10, 'car'], ['max', 'Finished article', 'Fill an upgrade that has more than one level', s => Object.keys(s.tree).filter(k => TREE[k].max > 1 && lv(s, k) >= TREE[k].max).length, 1, 'tree'],
+  ['re1', 'Second life', 'Rebirth once', s => s.rebirths, 1, 'star'], ['re5', 'Old soul', 'Rebirth 5 times', s => s.rebirths, 5, 'star'], ['re20', 'Timeless', 'Rebirth 20 times', s => s.rebirths, 20, 'star'],
+];
+// One goal at a time. Each pays some seconds of income and, where the last number says so, ideas.
+const kinds = s => new Set(built(s).map(p => p.k)).size;
+const GOALS = [
+  ['Put a gate on your first plot', s => built(s).length, 1, 0], ['Raise the ticket price 3 times', s => lv(s, 'tickets'), 3, 0], ['Cheer 10 times', s => s.cheers, 10, 0], ['Open a second plot', s => lv(s, 'land') + 1, 2, 0], ['Finish a road', s => s.allPassed, 1, 2], ['Buy Practice roads', s => lv(s, 'exam'), 1, 0],
+  ['Raise a plot to level 5', high, 5, 2], ['Have 14 cars on the road', s => carCount(s), 14, 2], ['Reach level 2 in the rain', s => s.haz.rain ? s.haz.rain.l : 0, 2, 3], ['Find a pair of stops that work together', s => s.found.length, 1, 0], ['Set off a frenzy', s => s.frenzies, 1, 4], ['Win the Meadow cup', s => s.cars.length - 1, 1, 8],
+  ['Equip a skill', s => Object.values(s.skills).filter(k => k.on).length, 1, 4], ['Raise a plot to level 10', high, 10, 5], ['Have 3 different stops on your street', kinds, 3, 5], ['Catch 3 balloons', s => s.caught, 3, 5], ['Win the Desert cup', s => s.cars.length - 1, 2, 12], ['Switch on two hazards at once', s => Object.values(s.haz).filter(h => h.on).length, 2, 8],
+  ['Open 6 plots', s => lv(s, 'land') + 1, 6, 10], ['Rebirth for the first time', s => s.rebirths, 1, 15], ['Reach level 100 in ticket price', s => lv(s, 'tickets'), 100, 15], ['Win the Harbour cup', s => s.cars.length - 1, 3, 20], ['Have 6 different stops on your street', kinds, 6, 25], ['Reach level 6 in a hazard', hazTop, 6, 25], ['Find 5 pairs', s => s.found.length, 5, 30],
+  ['Win 5 different cups', s => s.cars.length - 1, 5, 40], ['Open all 12 plots', s => lv(s, 'land') + 1, 12, 50], ['Discover 8 skills', s => Object.keys(s.skills).length, 8, 60], ['Win 7 different cups', s => s.cars.length - 1, 7, 80], ['Win all 8 cups', s => s.cars.length - 1, 8, 150], ['Reach level 10 in a hazard', hazTop, 10, 150],
+];
+const goalOf = s => { // the first one that is done, or else the first that is left; s.got holds later ones already paid
+  let left = -1; for (let i = s.goal; i < GOALS.length; i++) { if (s.got.includes(i)) continue; const done = GOALS[i][1](s) >= GOALS[i][2]; if (done || left < 0) left = i; if (done) break; }
+  if (left >= 0) { const [text, at, target, ideas] = GOALS[left]; return { i: left, text, at: Math.min(at(s), target), target, ideas }; } const n = s.goal - GOALS.length + 1, t = 25 * n * (n + 1) + 100; return { i: s.goal, text: `Finish ${t} roads`, at: Math.min(s.allPassed, t), target: t, ideas: 20 * n }; };
+
+// ---------- Numbers derived from a save ----------
+const worldOf = s => WORLDS[s.world], carOf = s => CARS.find(c => c.id === s.car) || CARS[0];
+const carCount = s => 10 + lv(s, 'cars') * 2, laps = s => { const n = 2 + lv(s, 'laps'), f = fork(s, 'length'); return f === 0 ? 1 : f === 1 ? n + 1 : n; };
+const spec = s => { const e = fork(s, 'engine'), y = fork(s, 'tyres'), r = fork(s, 'roof'); return { vmax: 210 * [1, 1.1, 1][e + 1] * (y === 0 ? .93 : 1), accel: 158 * (e === 1 ? 1.4 : 1), grip: 378 * (y === 0 ? 1.15 : 1), slip: y === 1 ? .7 : 1, dry: y === 1 ? .9 : 1, wing: r === 1 ? .3 : 0, beam: r === 0 ? 90 : 0 }; };
+const net = s => ({ rays: 3 + lv(s, 'eyes') * 2, hidden: 4 + lv(s, 'brain') * 2, sense: lv(s, 'bend') > 0, jump: lv(s, 'jump') > 0 });
+const trackSpeed = (s, thrill = 0) => (1 + lv(s, 'clock') * .5) * (1 + thrill * .25) * (s.turbo > 0 ? 2 : 1);
+const slots = s => 1 + lv(s, 'slots'), onNow = s => Object.keys(s.haz).filter(k => s.haz[k].on), eased = (s, k) => Math.max(1, s.haz[k].l - s.ease);
+const roadPay = s => onNow(s).reduce((a, k) => a * (1 + HAZ[k].w * eased(s, k)), 1); // what every stop, lap and skill is multiplied by
+const allPay = s => Math.pow(WORLD_PAY, s.world) * ticket(lv(s, 'tickets')) * Math.pow(2, lv(s, 'fame')) * (1 + s.tro.length * .03) * (s.rush > 0 ? 3 : 1); // one ticket on a plot of level 1
+const STAR0 = 12; // the first star needs about 50T coins
+const WORLD_PAY = 25, PLOT = [40, 3, 1.5]; // PLOT: first price, growth per plot, growth per level
+const plotPay = l => (1 + .2 * (l - 1)) * steps(l, 10);
+const plotCost = (s, i, n = 1) => { const l = s.plots[i] ? s.plots[i].l : 1; let c = 0; for (let k = 0; k < n; k++) c += Math.ceil(PLOT[0] * Math.pow(PLOT[1], i) * Math.pow(PLOT[2], l - 1 + k)); return c; };
+const priceAt = (id, l) => { const u = TREE[id]; return l >= u.max ? Infinity : u.at ? u.at[l] : Math.ceil(u.c * Math.pow(u.k, l)); };
+const cost = (s, id, n = 1) => { let c = 0; for (let k = 0; k < n; k++) c += priceAt(id, lv(s, id) + k); return c; };
+const seen = (s, id) => !TREE[id].p || lv(s, TREE[id].p) > 0 || lv(s, id) > 0;
+const effect = (s, id, l = lv(s, id)) => TREE[id].fork && l ? TREE[id].fork[s.pick[id] || 0][0] : TREE[id].fx(l);
+const thrillPay = thrill => 1 + thrill * .5, frenzyPay = s => fork(s, 'mood') === 0 ? 5 : 3, frenzyTime = s => fork(s, 'mood') === 0 ? 5 : 8;
+const cheerPay = s => Math.max(1, .25 * lv(s, 'tickets')) + s.rate * .01;
+const dishes = s => { let n = 0; s.plots.forEach((p, i) => { if (p && p.k === 'dish') n += (p.alt === 0 ? .6 : .3) + (pairsOf(s).some(q => q.id === 7 && q.j === i) ? .6 : 0); }); return 1 + n; }; // how much faster ideas come
+const pairsOf = s => { const out = [], used = new Set(), had = new Set(), n = lv(s, 'land') + 1; for (let i = 0; i < PLOTS; i++) { const j = (i + 1) % PLOTS, a = s.plots[i], b = s.plots[j]; if (!a || !b || used.has(i) || used.has(j) || n < 2) continue; const id = REACT.findIndex(r => r.a === a.k && r.b === b.k); if (id < 0 || had.has(id)) continue; had.add(id); used.add(i); used.add(j); out.push({ i, j, id }); } return out; };
+const rumour = s => { if (!lv(s, 'album')) return null; const id = REACT.findIndex((r, i) => !s.found.includes(i)); return id < 0 ? null : { id, a: REACT[id].a }; };
+const starTotal = s => Math.floor(Math.pow(Math.max(0, Math.log10(Math.max(1, s.peak, s.run)) - STAR0), 2) / 3), starGain = s => Math.max(0, starTotal(s) - s.starGot);
+const awayTerms = s => ({ share: .5 + lv(s, 'night') * .1, hours: 4 + lv(s, 'night') * 2 });
+const coachPoints = s => lv(s, 'coach') ? 2 + lv(s, 'coach') * 2 : 0;
+const cupNeed = s => { const w = worldOf(s), h = s.haz[w.haz]; return { id: w.haz, l: w.cup, ok: !!h && h.l >= w.cup }; };
 const cupPrize = s => Math.max(500, s.rate * 120);
-// How your car compares with the quickest rival. 1 or more means the car is good enough; the driving is up to the AI.
-const carReady = s => { const m = spec(s), v = rivalSpec(tierOf(s), 2), g = worldOf(s).grip; return Math.min(1.5, (m.vmax / v.vmax + Math.sqrt(m.grip / g / v.grip / .8)) / 2); };
+const RIVAL = [.55, .59, .65, .72, .84, .9, .94, .9]; // how quick the best rival of each world is
+const rivalSpec = (w, i, lost = 0) => { const k = RIVAL[w] * Math.max(.5, 1 - lost * .07) * (1 - (2 - i) * .05); // after every lost cup they slow down a little, so nobody is stuck for good
+  return { vmax: 210 * k, accel: 158 * k, grip: 378 * k * k }; };
 const cupTrack = (s, day) => {
-  if (day) { const n = +day.replace(/-/g, ''); return makeTrack(n * 104729, WORLDS[n % WORLDS.length].shape, 30); } // the same road for everybody that day
-  return makeTrack(s.seed + 1000 + s.world * 97 + s.rebirths * 104729 + s.tour * 7919 + s.races * 15485863, // another road each time, so a lost cup can be won
-     worldOf(s).shape, Math.max(29, width(s)));
+  if (day) { const n = +day.replace(/-/g, ''); return makeTrack(n * 104729, WORLDS[n % WORLDS.length].shape, HALF); } // the same road for everybody that day
+  const w = worldOf(s); return makeTrack(s.seed + 1000 + s.world * 97 + s.races * 15485863, w.shape, HALF, { [w.haz]: Math.max(1, w.cup - 2) }); // another road each time, so a lost cup can be won
 };
 
 // ---------- Saves ----------
-const SAVE = 4, GONE = { shine: [400, 4], friends: [45, 3.5], pads: [300, 4], gifts: [90, 3.6], tycoon: [2e4, 6] }; // research that no longer exists: its price is paid back
+const SAVE = 5;
 function newState(seed) {
-  const s = { v: SAVE, seed, credits: 5, earned: 0, run: 0, rate: 0, calm: 0, data: 0, allData: 0, star: 0, allStar: 0, lv: {}, tree: { start: 1 }, stars: {}, plots: Array(PLOTS).fill(null), open: 1, world: 0, top: 0, tour: 0, won: false, paid: false, topWon: false, topPaid: false,
-    car: 'hatch', cars: ['hatch'], brain: null, focus: 'balanced', stay: false, trackSeed: seed + 1, trackNo: 1, trackGen: 0, gen: 0, isPassed: false, passed: 0, allPassed: 0, quick: 0, streak: 0, bestStreak: 0, bestLap: 0, hist: [],
-    cheers: 0, frenzies: 0, caught: 0, golds: 0, rush: 0, turbo: 0, rebirths: 0, goal: 0, got: [], level: 0, hard: 0, pick: {}, learned: {}, past: [], log: [], every: 1, taught: 0, tro: [], crew: true, crashes: 0, dist: 0, races: 0, wins: 0, away: null, saved: 0, began: 0, seen: {}, daily: { day: '', best: 0, won: false, wins: 0 } };
-  for (const k in DOCK) s.lv[k] = 0;
-  return s;
+  return { v: SAVE, seed, coins: 5, earned: 0, run: 0, peak: 0, rate: 0, calm: 0, ideas: 0, allIdeas: 0, star: 0, starGot: 0, tree: {}, pick: {}, off: {}, plots: Array(PLOTS).fill(null), found: [], haz: {}, ease: 0, world: 0, top: 0, lost: 0, cupAt: 0, play: 0,
+    skills: {}, coach: { flat: 0, smooth: 0, edge: 0, tidy: 0 }, brain: null, vets: [], family: [], past: [], trackSeed: seed + 1, trackNo: 1, trackGen: 0, isPassed: false, bestTop: 0, okc: 0, rolled: false, gen: 0, passed: 0, allPassed: 0, quick: 0, streak: 0, bestStreak: 0, bestLap: 0, hist: [],
+    car: 'hatch', cars: ['hatch'], cheers: 0, frenzies: 0, caught: 0, golds: 0, rush: 0, turbo: 0, rebirths: 0, goal: 0, got: [], tro: [], crashes: 0, dist: 0, races: 0, wins: 0, away: null, saved: 0, began: 0, seen: {}, daily: { day: '', best: 0, won: false, wins: 0 } };
 }
-// Turns whatever was stored into a safe state, or null if it cannot be one. Saves from the first two versions keep the trained AI, trophies, records and what rebirths gave.
+// Turns whatever was stored into a safe state, or null if it cannot be one. Saves from before version 5 keep the trained AI, cars, trophies, records and stars, and start the new street.
 function restore(d) {
   if (!d || typeof d !== 'object' || Array.isArray(d) || !(d.v >= 1 && d.v <= SAVE) || !Number.isFinite(d.seed)) return null;
-  const s = newState(d.seed >>> 0), obj = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {}, num = (x, or, hi = 1e300) => Number.isFinite(x) ? clamp(x, 0, hi) : or, int = (x, hi) => Math.floor(num(x, 0, hi)), list = x => Array.isArray(x) ? x : [];
-  const mind = b => { if (!b || !b.length || b.length > GENES) return null; b = Array.from(b); if (!b.every(Number.isFinite)) return null; if (b.length === GENES - MAXH) b = widen(b); return b.length === GENES ? b.map(x => clamp(x, -5, 5)) : null; };
+  const s = newState(d.seed >>> 0), obj = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {}, num = (x, or = 0, hi = 1e300) => Number.isFinite(x) ? clamp(x, 0, hi) : or, int = (x, hi = 1e15) => Math.floor(num(x, 0, hi)), list = x => Array.isArray(x) ? x : [], own = (o, k) => Object.prototype.hasOwnProperty.call(obj(o), k) ? o[k] : undefined;
+  const mind = b => { if (!b || !b.length || b.length > GENES) return null; b = Array.from(b); if (!b.every(Number.isFinite)) return null; if (b.length === GENES - MAXH || b.length === GENES - 2 * MAXH) b = widen(b); return b.length === GENES ? b.map(x => clamp(x, -5, 5)) : null; };
   s.brain = mind(d.brain);
-  for (const k of ['earned', 'dist', 'saved']) s[k] = num(d[k], 0); for (const k of ['allPassed', 'quick', 'streak', 'bestStreak', 'caught', 'crashes', 'races', 'wins', 'gen', 'rebirths']) s[k] = int(d[k], 1e15);
+  for (const k of ['earned', 'dist', 'saved', 'bestLap', 'began']) s[k] = num(d[k]); for (const k of ['allPassed', 'quick', 'streak', 'bestStreak', 'caught', 'golds', 'cheers', 'frenzies', 'crashes', 'races', 'wins', 'gen', 'rebirths']) s[k] = int(d[k]);
   s.tro = [...new Set(list(d.tro))].filter(id => TROPHIES.some(t => t[0] === id));
-  const y = obj(d.daily); s.daily = { day: /^\d{4}-\d\d-\d\d$/.test(y.day) ? String(y.day) : '', best: num(y.best, 0), won: y.won === true, wins: int(y.wins) };
-  if (Object.keys(FOCUS).includes(d.focus)) s.focus = d.focus;
-  if (d.v < 3) { // the older game: other upgrades, other money
-    const l = obj(d.lv), old = Object.entries(obj(d.perm)).reduce((a, [, n]) => a + int(n, 20) * 3, 0); s.tree.eyes = int(l.sensors, 3); s.tree.brain = int(l.neurons, 5);
-    if (!s.tree.eyes) delete s.tree.eyes; if (!s.tree.brain) delete s.tree.brain; else if (!s.tree.eyes) s.tree.eyes = 1;
-    s.star = s.allStar = Math.round(num(d.insight, 0, 1e4) + old + int(d.bestLeague, 10) * 2); s.credits = Math.min(num(d.credits, 0), 5000); s.run = 0; s.moved = true; s.seen = { shop: 1 };
-    return s;
-  }
-  for (const k of ['credits', 'run', 'rate', 'calm', 'data', 'allData', 'bestLap', 'began']) s[k] = num(d[k], 0); for (const k of ['star', 'allStar', 'passed', 'cheers', 'frenzies', 'golds', 'goal', 'trackGen']) s[k] = int(d[k], 1e15);
-  for (const k in DOCK) s.lv[k] = int(obj(d.lv)[k], Math.min(DOCK[k].max, 5000));
-  for (const k in TREE) { const n = int(obj(d.tree)[k], TREE[k].max); if (n) s.tree[k] = n; } s.tree.start = 1;
-  for (const k in STARS) { const n = int(obj(d.stars)[k], STARS[k].max); if (n) s.stars[k] = n; }
-  s.level = int(d.level, 999); s.hard = int(d.hard, 999); s.taught = int(d.taught, 1e15); s.every = Math.max(1, int(d.every, 1e6)); s.log = list(d.log).filter(Number.isFinite).slice(-120).map(x => int(x, 999));
-  for (const k in TREE) if (TREE[k].fork && obj(d.pick)[k] === 1) s.pick[k] = 1; for (const [id] of LESSONS) { const n = obj(d.learned)[id]; if (n >= 0) s.learned[id] = int(n, 1e15); }
-  s.past = list(d.past).map(p => obj(p)).map(p => ({ n: int(p.n, 1e15), b: mind(p.b), rays: clamp(int(p.rays), 3, MAXR), hidden: clamp(int(p.hidden), 4, MAXH), sense: p.sense === true })).filter(p => p.b).slice(0, 9);
-  if (d.v < 4) { for (const k in GONE) for (let l = 0, n = int(obj(d.tree)[k], 8); l < n; l++) s.data += Math.ceil(GONE[k][0] * GONE[k][1] ** l); s.school = true; if (s.allPassed) for (const id of ['bend', 'half', 'lap', 'done']) s.learned[id] = 0; }
-  s.got = [...new Set(list(d.got))].filter(i => Number.isInteger(i) && i > s.goal && i < GOALS.length);
-  s.open = clamp(int(d.open), 1, PLOTS); s.world = int(d.world, WORLDS.length - 1); s.top = Math.max(s.world, int(d.top, WORLDS.length - 1)); s.tour = int(d.tour, 60); s.won = d.won === true; s.paid = d.paid === true || s.won; s.topWon = d.topWon === true; s.topPaid = d.topPaid === true || s.topWon;
-  list(d.plots).slice(0, s.open).forEach((p, i) => { p = obj(p); if (Object.keys(BUILD).includes(p.k) && p.l >= 1) s.plots[i] = { k: p.k, l: Math.max(1, int(p.l, 2000)), paid: num(p.paid, 0), ...(p.perk === 0 || p.perk === 1 ? { perk: p.perk } : {}) }; });
   s.cars = CARS.filter(c => c.id === 'hatch' || list(d.cars).includes(c.id)).map(c => c.id); if (s.cars.includes(d.car)) s.car = d.car;
-  s.trackSeed = Number.isFinite(d.trackSeed) ? d.trackSeed >>> 0 : s.trackSeed; s.trackNo = Math.max(1, int(d.trackNo)); s.isPassed = d.isPassed === true; s.stay = d.stay === true; s.crew = d.crew !== false; s.rush = num(d.rush, 0, 600); s.turbo = num(d.turbo, 0, 600);
+  const y = obj(d.daily); s.daily = { day: /^\d{4}-\d\d-\d\d$/.test(y.day) ? String(y.day) : '', best: num(y.best), won: y.won === true, wins: int(y.wins) };
+  s.past = list(d.past).map(obj).map(p => ({ n: int(p.n), b: mind(p.b), rays: clamp(int(p.rays), 3, MAXR), hidden: clamp(int(p.hidden), 4, MAXH), sense: p.sense === true, jump: p.jump === true })).filter(p => p.b).slice(0, 9);
+  if (d.v < 5) {
+    const eyes = d.v < 3 ? int(own(d.lv, 'sensors'), 3) : int(own(d.tree, 'eyes'), 3), brain = d.v < 3 ? int(own(d.lv, 'neurons'), 5) : int(own(d.tree, 'brain'), 5), sense = d.v >= 3 && int(own(d.tree, 'sense'), 1);
+    if (eyes || brain || sense) { s.tree.exam = 1; s.tree.brain = Math.max(brain, 1); } if (eyes) s.tree.eyes = eyes; if (sense) s.tree.bend = 1; // the brain keeps the size it was trained with
+    if (s.brain && !brain && s.tree.brain) silence(s.brain, 4, 6);
+    const perm = Object.values(obj(d.perm)).reduce((a, n) => a + int(n, 20) * 3, 0), had = d.v < 3 ? num(d.insight, 0, 1e4) + perm + int(d.bestLeague, 10) * 2 : Math.max(num(d.allStar), num(d.star));
+    s.star = Math.min(25, Math.round(had)); s.gen = Math.max(s.gen, s.brain ? 1 : 0); s.hist = []; s.streak = 0; s.moved = 4; return s;
+  }
+  for (const k of ['coins', 'run', 'peak', 'rate', 'calm', 'ideas', 'allIdeas', 'play', 'cupAt']) s[k] = num(d[k]); for (const k of ['lost', 'star', 'starGot', 'passed', 'goal', 'trackGen', 'bestTop', 'okc']) s[k] = int(d[k]);
+  for (const k in TREE) { const n = int(own(d.tree, k), Math.min(TREE[k].max, 3000)); if (n) s.tree[k] = n; if (TREE[k].fork && own(d.pick, k) === 1) s.pick[k] = 1; if (own(d.off, k) === 1) s.off[k] = 1; }
+  list(d.plots).slice(0, lv(s, 'land') + 1).forEach((p, i) => { p = obj(p); if (Object.keys(STOPS).includes(p.k) && p.l >= 1) s.plots[i] = { k: p.k, l: Math.max(1, int(p.l, 1500)), ...(p.alt === 0 || p.alt === 1 ? { alt: p.alt } : {}) }; });
+  s.found = [...new Set(list(d.found))].filter(i => Number.isInteger(i) && i >= 0 && i < REACT.length);
+  s.world = int(d.world, WORLDS.length - 1); s.top = Math.max(s.world, int(d.top, WORLDS.length - 1)); s.ease = int(d.ease, MAXL - 1);
+  let room = slots(s); for (const k in HAZ) { const h = own(d.haz, k); if (h && h.l >= 1) { const on = h.on === true && room-- > 0; s.haz[k] = { l: clamp(int(h.l), 1, MAXL), on, tests: list(h.tests).filter(Number.isFinite).slice(-3 - MAXL).map(x => clamp(x, 0, 1)), skips: int(h.skips, 99), n: int(h.n) }; } }
+  let seats = lv(s, 'skill'); for (const k in SKILLS) { const q = own(d.skills, k); if (q) s.skills[k] = { n: int(q.n), on: q.on === true && seats-- > 0, at: int(q.at) }; }
+  let left = coachPoints(s); for (const k in COACH) { s.coach[k] = Math.min(left, int(own(d.coach, k), 5)); left -= s.coach[k]; }
+  s.vets = list(d.vets).map(obj).map(v => ({ b: mind(v.b), n: num(v.n, 0, 12), sum: Number.isFinite(v.sum) ? clamp(v.sum, -500, 500) : 0 })).filter(v => v.b).slice(0, 5);
+  s.family = list(d.family).map(obj).map(f => ({ name: NAMES.includes(f.name) ? f.name : NAMES[0], b: mind(f.b), traits: Object.fromEntries(TRAITS.map(k => [k, num(own(f.traits, k), 0, 1)])), run: int(f.run) })).filter(f => f.b).slice(0, 3);
+  s.got = [...new Set(list(d.got))].filter(i => Number.isInteger(i) && i > s.goal && i < GOALS.length);
+  s.trackSeed = Number.isFinite(d.trackSeed) ? d.trackSeed >>> 0 : s.trackSeed; s.trackNo = Math.max(1, int(d.trackNo)); s.isPassed = d.isPassed === true; s.rolled = d.rolled === true; s.rush = num(d.rush, 0, 600); s.turbo = num(d.turbo, 0, 600);
   s.hist = list(d.hist).filter(h => h && Number.isFinite(h.p)).slice(-40).map(h => ({ p: clamp(h.p, 0, 1), done: int(h.done, 99), n: int(h.n, 99) }));
-  const a = obj(d.away); s.away = num(a.got, 0) && num(a.sec, 0) ? { got: num(a.got), sec: num(a.sec), paid: num(a.paid, 0) } : null;
-  for (const k in obj(d.seen)) if (/^[a-z]{1,12}$/.test(k)) s.seen[k] = 1;
+  const a = obj(d.away); s.away = num(a.got) && num(a.sec) ? { got: num(a.got), sec: num(a.sec), paid: num(a.paid) } : null;
+  for (const k in obj(d.seen)) if (/^[a-z0-9]{1,16}$/.test(k)) s.seen[k] = 1; if (d.moved === 4) s.moved = 4;
   return s;
 }
+const NAMES = ['Ada', 'Bruno', 'Cleo', 'Dario', 'Elsa', 'Finn', 'Greta', 'Hugo', 'Iris', 'Jonas', 'Kaya', 'Leo', 'Mina', 'Nico', 'Olga', 'Pablo'], TRAITS = ['finish', 'speed', 'flat', 'smooth', 'edge', 'tidy'];
+
+// ---------- Hidden drives ----------
+const est = v => v.sum / (v.n + 1); // a driver's average over all its runs, careful about newcomers
+function note(rs) { // rs: [{v, f}] from one road. Each driver is compared with the better half of the group.
+  const f = rs.map(x => x.f).sort((a, b) => b - a), k = Math.max(1, f.length >> 1); let mid = 0; for (let i = 0; i < k; i++) mid += f[i] / k;
+  for (const { v, f } of rs) { v.sum += f - mid; v.n++; if (v.n > 12) { v.sum *= 12 / v.n; v.n = 12; } }
+}
+const now = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
 
 // ---------- The game ----------
 class Game {
   constructor(state) {
-    this.s = state; this.r = rng(state.seed ^ (state.gen * 2654435761) ^ 0x5bd1e995); this.events = []; this.race = null; this.thrill = 0; this.frenzy = 0; this.rest = 0; this.live = 0; this.logAt = 0; this.extra = 1; // pay for speed that the screen cannot show
-    this.made = 0; this.madeFor = 0; this.passedAt = state.isPassed ? state.trackGen : 0;
-    this.champ = state.brain = state.brain ? Float32Array.from(state.brain) : null; // one array, so research() silences both
-    this.build(); this.spawn(this.champ ? [this.champ] : []);
-    if (state.school) { delete state.school; state.past.push({ n: 0, b: Array.from(newBrain(rng(state.seed)), x => +x.toFixed(3)), rays: 3, hidden: 4, sense: false }); } // an untrained brain, for games from before copies were kept
+    this.s = state; this.r = rng(state.seed ^ (state.gen * 2654435761) ^ 0x5bd1e995); this.events = []; this.race = null; this.thrill = this.frenzy = this.rest = this.live = this.rew = this.cool = 0; this.extra = 1; // extra: pay for speed that the screen cannot show
+    this.made = this.madeFor = 0; this.queue = []; this.pool = []; this.seenBy = {}; this.rel = new Int8Array(128 * 128); this.relT = new Int8Array(128 * 16); this.mix = null;
+    state.brain = state.brain ? Float32Array.from(state.brain) : null;
+    this.vets = state.vets.map(v => ({ b: Float32Array.from(v.b), sum: v.sum, n: v.n })); if (!this.vets.length && state.brain) this.vets = [{ b: state.brain, sum: 0, n: 0 }]; this.champ = state.brain; this.parents = this.vets;
+    if (state.moved && !state.past.length) state.past.push({ n: 0, b: Array.from(newBrain(rng(state.seed)), x => +x.toFixed(3)), rays: 3, hidden: 4, sense: false, jump: false }); // an untrained brain, to race against
+    this.build(); this.spawn();
   }
   emit(type, d) { this.events.push({ type, ...d }); if (this.events.length > 400) this.events.shift(); }
-  build() { const s = this.s, t = this.track = makeTrack(s.trackSeed, worldOf(s).shape, width(s), s.hard); this.crashes = []; this.far = this.flat = 0; this.drill = null; let k = 0; while (k < t.N && Math.abs(t.curv[(t.start + k) % t.N]) < .009) k++; this.bend = k + 8; this.stops = Array.from({ length: PLOTS }, (_, j) => Math.round((j + .55) / PLOTS * t.N)); }
+  net() { return net(this.s); }
+  levels() { const s = this.s, h = {}; for (const k of onNow(s)) h[k] = eased(s, k); return h; }
+  build() {
+    const s = this.s, t = this.track = makeTrack(s.trackSeed, worldOf(s).shape, HALF, this.levels()); this.crashes = []; this.spill = []; this.drill = null; this.flat = 0; this.bounty = 0; this.wallPaid = false; this.spot = null;
+    this.paid = roadPay(s); this.recipe = onNow(s).join(); this.stops = Array.from({ length: PLOTS }, (_, j) => Math.round((j + .55) / PLOTS * t.N)); this.at = new Int8Array(t.N).fill(-1); this.stops.forEach((p, j) => this.at[(t.start + p) % t.N] = j); this.street();
+  }
   // Where plot j is: index into the track's points.
   stopAt(j) { return (this.track.start + this.stops[j]) % this.track.N; }
-  newTrack(quiet) {
-    const s = this.s; if (!s.isPassed && !quiet) s.streak = 0; // skipping a hard track ends the streak
-    if (s.isPassed && !quiet) s.hard = Math.min(999, s.hard + 1);
-    s.trackSeed = this.r() * 2 ** 31 | 0; s.trackNo++; s.trackGen = 0; s.isPassed = false; s.bestLap = 0; s.hist = []; this.passedAt = 0;
-    this.build(); this.spawn(this.elite || (this.champ ? [this.champ] : [])); this.emit('track');
+  pairs() { return pairsOf(this.s); }
+  street() { // works out what every plot is worth after a change
+    const s = this.s, t = this.track, P = s.plots; this.unit = P.map((p, i) => { if (!p) return 0; let by = 0; for (const d of [-2, -1, 1, 2]) { const q = P[(i + d + PLOTS) % PLOTS]; if (q && q.k === 'stand' && (d * d === 1 || q.alt === 1)) by += q.alt === 0 ? 1.5 : q.alt === 1 ? .6 : 1; } return plotPay(p.l) * (1 + by); });
+    const own = P.filter(Boolean); this.mean = own.length ? own.reduce((a, p) => a + plotPay(p.l), 0) / own.length : 1; this.react = Array(PLOTS).fill(-1); this.dish = dishes(s);
+    for (const q of this.pairs()) { this.react[q.i] = this.react[q.j] = q.id; if (!s.found.includes(q.id)) { s.found.push(q.id); this.idea(5); this.emit('react', { ...q, first: true }); } }
+    t.lit = null; P.forEach((p, i) => { if (p && p.k === 'lamp') { t.lit = t.lit || new Uint8Array(t.N); for (let k = -14 * (p.alt === 0 ? 2 : 1); k <= 14 * (p.alt === 0 ? 2 : 1); k++) t.lit[(this.stopAt(i) + k + t.N) % t.N] = 1; } });
   }
-  spawn(parents) {
-    const s = this.s, n = carCount(s) + (s.allPassed ? 0 : 4) /* a bigger class until the first finish */, brains = parents.slice(0, 3), amount = .45 * Math.sqrt(3 / net(s).rays); // more inputs, gentler changes to each
-    while (brains.length < n) {
-      const fresh = !parents.length || this.r() < .08;
-      brains.push(fresh ? newBrain(this.r) : mutate(parents[parents.length * this.r() ** 2 | 0], this.r, amount * Math.pow(6, this.r() * 2 - 1))); // bias parents towards the front of the ranking
-    }
-    if (this.drill && this.drill.left-- <= 0) this.drill = null; const at = this.drill ? this.drill.i : undefined;
-    const g = goldChance(s); this.cars = brains.map(b => { const c = newCar(this.track, b, at); if (at !== undefined) c.v = 70; if (this.r() < g) { c.gold = true; s.golds++; if (fork(s, 'gilt') === 0) c.shield = 1; } return c; }); this.t = 0; this.lined = false;
+  newTrack() { const s = this.s; s.trackSeed = this.r() * 2 ** 31 | 0; s.trackNo++; s.trackGen = 0; s.isPassed = false; s.rolled = false; s.bestLap = 0; s.bestTop = 0; s.okc = 0; s.hist = []; this.dirty = false; this.build(); this.spawn(); this.emit('track'); }
+  // ---------- The class ----------
+  amount() { return .45 * Math.sqrt(3 / net(this.s).rays); } // more inputs, gentler changes to each
+  kid(big) { // a new driver: a changed copy of a good one, often a mix of two
+    const s = this.s, r = this.r, P = this.parents, pick = () => P[P.length * r() ** 2 | 0].b, first = !s.allPassed; if (!P.length || r() < (first ? .08 : .03)) return newBrain(r);
+    const base = this.pet && r() < .6 ? this.pet : this.mix && r() < .6 ? blend(this.mix[0], this.mix[1], r) : r() < .3 ? blend(pick(), pick(), r) : pick(); return mutate(base, r, this.amount() * Math.pow(big || this.step1(), r() * 2 - 1));
   }
-  fitness(c) {
-    const w = FOCUS[this.s.focus], whole = laps(this.s) * this.track.N, p = Math.min(1, c.top / whole), pace = c.top * STEP / Math.max(c.time, 1) / 200, tidy = 1 - c.edge * DT / Math.max(c.time, DT);
-    return p * 10 + (c.done ? 3 : 0) + p * pace * w.pace * (c.done ? 7 : 1) + p * tidy * w.tidy - c.saved * .3;
+  step1() { const f = fork(this.s, 'nerve'); return !this.s.allPassed || f === 0 ? 6 : f === 1 ? 2 : 3; }
+  spawn() {
+    const s = this.s, t = this.track, n = carCount(s) + (s.allPassed ? 0 : 3) /* a bigger class until the first finish */, vets = this.vets.slice(0, s.allPassed ? 5 : 3), field = vets.slice(); while (field.length < n) field.push({ b: this.kid(), sum: 0, n: 0 }); this.pet = this.mix = null;
+    if (this.drill && this.drill.left-- <= 0) this.drill = null; const at = this.drill ? this.drill.i : t.start; this.old = new Set(vets);
+    this.cars = field.map((v, i) => { const c = this.car(v.b, at); c.v5 = v; c.wait = i * .2; if (this.drill) c.v = 70; if (i < vets.length) c.vet = { runs: v.n, done: 0 }; if (lv(s, 'paint') && this.r() < .04) { c.gold = true; s.golds++; } return c; });
+    if (lv(s, 'ghost') && s.past.length) { const p = s.past[s.past.length - 1], c = this.car(Float32Array.from(p.b), at); c.ghost = true; c.w = 3; c.wait = field.length * .2; c.net = { rays: p.rays, hidden: p.hidden, sense: p.sense, jump: p.jump }; this.cars.push(c); }
+    this.t = 0; this.limit = Infinity; this.lined = false; this.rel.fill(0); this.relT.fill(0); this.retries = 0; if (this.rew > 0) this.rew--; this.rewOn = this.rew > 0;
   }
-  earn(n) { const s = this.s; for (const k of ['credits', 'earned', 'run']) s[k] = Math.min(1e300, s[k] + n); }
-  pay(n, x, y, big) { this.earn(n); this.made += n; if (x !== undefined) this.emit('pay', { n, x, y, big }); }
-  addData(n) { this.s.data += n; this.s.allData += n; }
-  mult() { const s = this.s; return allPay(s) * thrillPay(s, this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * this.extra; }
-  visit(c, j, m, echo) { // a car reaches plot j
-    const s = this.s, p = s.plots[j]; if (!p) return; const perk = p.perk; let n = stopPay(s, j) * (1 + c.mult) * m, big = c.gold;
-    if (p.k === 'gate') n *= perk === 0 ? c.v > spec(s).vmax * .7 ? 3 : 1 : perk === 1 ? 1 + this.live * .05 : 1;
-    else if (p.k === 'ring') { c.mult += (.3 + lv(s, 'rings') * .1) * (1 + stars(p.l) * .1) * (perk === 0 ? 2 : 1); if (perk === 1 && !c.gold && this.r() < .05) { c.gold = true; s.golds++; } }
-    else if (p.k === 'pad') { n *= Math.max(1, c.v / 120) * (perk === 0 ? 2 : 1); if (perk === 1) c.shield = Math.max(1, c.shield); if (!echo) { const top = spec(s).vmax; c.v = perk === 0 ? Math.min(c.v * 1.4, top * 1.3) : Math.min(c.v * 1.18, top * 1.1); } }
-    else if (p.k === 'pit') { c.shield = Math.max(c.shield, perk === 0 ? 2 : 1); if (perk === 1) c.mult += .25; }
-    else if (p.k === 'sign') { n *= Math.max(perk === 1 ? 3 : 1, 1 + 4 * Math.max(this.thrill, this.frenzy > 0 ? 1 : 0)); if (perk === 0) this.excite(.003); }
-    else if (p.k === 'arch') { const [odds, win] = [[.02, 400], [.25, 15], [.1, 30]][perk ?? 2]; if (this.r() < odds * (1 + lv(s, 'luck') * .5)) { n *= win; big = true; } }
-    else if (p.k === 'dish') { this.addData(.02 * (1 + stars(p.l)) * dataMult(s) * this.extra * (perk === 0 ? 4 : 1)); n *= perk === 0 ? 0 : perk === 1 ? 1 + s.level * .1 : 1; }
-    else if (p.k === 'echo' && !echo) { this.visit(c, (j + PLOTS - 1) % PLOTS, perk === 1 ? m * 2 : m, true); if (perk === 0) this.visit(c, (j + PLOTS - 2) % PLOTS, m, true); }
-    if (c.gold) n *= goldPay(s); c.made += n; if (n) this.pay(n, c.x, c.y, big); if (!echo) this.emit('stop', { j });
+  car(b, at) { const c = newCar(this.track, b, at); c.clean = true; c.camSet = new Set(); if (lv(this.s, 'bumper')) c.shield = 1; return c; }
+  fitness(c) { // how good a drive was: distance first, then style
+    const s = this.s, whole = (c.whole || laps(s) * this.track.N), k = s.coach, top = c.mark >= 0 ? c.mark : c.top, p = Math.min(1, top / whole), n = Math.max(1, c.n), pace = c.top * STEP / Math.max(c.time, 1) / 200, edge = Math.min(1, c.edge / n), gas = c.gas / n;
+    return p * 10 + (c.done && c.mark < 0 ? 3 : 0) + p * (pace * (c.done ? 2 : 1) + (1 - edge) * 2 + gas * ((s.skills.flat && s.skills.flat.on ? 8 : 0) + .8 * k.flat) + 1.6 * (k.smooth * (1 - Math.min(1, 2 * c.jerk / n)) + k.edge * edge + k.tidy * (1 - edge)));
+  }
+  // ---------- Pay ----------
+  earn(n) { const s = this.s; for (const k of ['coins', 'earned', 'run']) s[k] = Math.min(1e300, s[k] + n); if (s.run > s.peak) s.peak = s.run; }
+  pay(n, x, y, big, skill) { this.earn(n); this.made += n; if (x !== undefined) this.emit('pay', { n, x, y, big: !!big, ...(skill ? { skill } : {}) }); }
+  idea(n) { n = n * this.dish || 0; this.s.ideas += n; this.s.allIdeas += n; return n; }
+  mult() { const s = this.s; return allPay(s) * thrillPay(this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * this.extra * this.paid * (fork(s, 'length') === 0 ? 3 : 1); }
+  visit(c, j, m, echo) { // a car reaches plot j. echo: the bell or the wave sets it off
+    const s = this.s, p = s.plots[j]; if (!p) return; const k = p.k, a = p.alt, R = this.react[j], prev = (j + PLOTS - 1) % PLOTS, loud = echo === 'loud'; let u = 1, big = c.gold, plus = 0;
+    if (!echo) { if (c.kind && c.kind !== k) { c.chain += .1; c.links++; } c.kind = k; }
+    if (k === 'gate') { u = a === 0 && c.v > spec(s).vmax * .85 ? 3 : 2; if (a === 1) u += .05 * this.live; if (R === 3) plus = c.camN || 0; if (R === 9) u += Math.min(2, c.links * .1); }
+    else if (k === 'stand') { if (R === 0) u = 4; if (R === 6) { u += 1; this.excite(.003); } }
+    else if (k === 'ring') { if (!loud) c.chain += a === 0 ? .4 : .2; if (a === 0) u = 0; }
+    else if (k === 'rocket') { u = a === 0 ? 4 : R === 4 ? 3 : 2; if (!echo) { let kick = true; if (a === 1) for (let q = 0; q < 8; q++) if (Math.abs(this.track.curv[(c.i + q) % this.track.N]) > .009) kick = false; if (kick) c.v = Math.max(c.v, Math.min(c.v * (a === 0 ? 1.4 : 1.25), spec(s).vmax * 1.15)); } }
+    else if (k === 'pit') { if (!loud) { c.shield = Math.max(c.shield, Math.min(c.shield + 1, a === 0 || R === 4 ? 2 : 1)); if (a === 1 && !c.saved) c.chain += .15; } }
+    else if (k === 'arch') { const [odds, win] = a === 0 ? [.02, 120] : a === 1 ? [.5, 4] : [.2, 10]; u = this.r() < odds || (echo && R === 2 && this.r() < odds) ? win : 0; if (u) { big = true; if (R === 8 && c.got) { this.pay(c.got * 9, c.x, c.y, true); c.got = 0; } } }
+    else if (k === 'bell') u = 0;
+    else if (k === 'dish') u = a === 0 ? 0 : a === 1 ? 1 + .3 * onNow(s).length : 1;
+    else if (k === 'lamp') u = this.track.night ? 3 : a === 1 ? 2 : 1;
+    else if (k === 'magnet') { if (!loud) this.collect(c, a === 0 ? .5 : .25, a === 1 ? 1.5 : 1); }
+    else if (k === 'twin') { if (!echo && !c.split && !c.twin && !c.ghost && this.cars.length < 100) this.split(c, a, R === 5); }
+    else if (k === 'camera') { if (!echo) { c.shots = c.camSet.size + (a === 0 && c.camSet.size ? 2 : 0); const keep = a === 1 ? [...c.camSet].pop() : null; c.camSet.clear(); if (keep) c.camSet.add(keep); } u = 1 + (c.shots || 0) * (R === 1 ? 2 : 1); }
+    c.chain = Math.min(CHAIN, c.chain); let n = (u * this.unit[j] + plus) * (1 + c.chain) * m; if (k === 'camera') c.camN = u * this.unit[j]; if (loud) n *= 1.5; if (c.gold) n *= 5; if (echo === 'wave') big = true;
+    if (n) { c.made += n; this.pay(n, c.x, c.y, big); }
+    if (k === 'bell' && !echo) { const q = a === 0 ? (j + PLOTS - 2) % PLOTS : prev, o = s.plots[q]; if (o && o.k !== 'bell' && o.k !== 'twin') this.visit(c, q, m, a === 1 ? 'loud' : 'bell'); }
+    if (!echo) this.emit('stop', { j });
+  }
+  collect(c, reach, worth) { // a magnet picks up what lies on the road behind it
+    const N = this.track.N; let n = 0; this.spill = this.spill.filter(p => { if ((c.i - p.i + N) % N > reach * N) return true; n += p.n; return false; }); if (!n) return; n *= worth; c.got = (c.got || 0) + n; this.pay(n, c.x, c.y, true); this.emit('pick', { n, x: c.x, y: c.y });
+  }
+  split(c, a, two) { // the twin tunnel
+    c.split = true; const b = a === 1 ? c.brain : mutate(c.brain, this.r, this.amount() * (a === 0 ? 2 : .7)), k = Object.assign(newCar(this.track, b, c.i), { x: c.x, y: c.y, a: c.a, v: c.v, time: c.time, prog: c.prog, top: c.top, lap: c.lap, lapAt: c.time, base: c.base, chain: c.chain, links: c.links, kind: c.kind, twin: true, w: c.w * (two ? .5 : a === 0 ? .4 : .25), camSet: new Set(), wait: .25 }); this.cars.push(k);
+  }
+  hit(c, id) { // a car showed a skill
+    const s = this.s; let q = s.skills[id]; c.did = c.did || {}; c.did[id] = 1;
+    if (!q) { if (c.vet) { const by = this.seenBy[id] = this.seenBy[id] || new Set(); by.add(c); if (by.size >= Math.min(3, this.vets.length)) { q = s.skills[id] = { n: 0, on: false, at: s.gen }; if (Object.values(s.skills).filter(k => k.on).length < lv(s, 'skill')) this.equip(id); this.emit('skill', { id }); } } return; }
+    const r0 = rankOf(q.n); q.n++; const r = rankOf(q.n); if (r > r0) this.emit('rank', { id, rank: r, n: this.idea(RANK_IDEAS[r - 1]) });
+    if (!q.on) return; c.camSet.add(id); if (s.plots.some(p => p && p.k === 'camera' && p.alt === 1) && c.camSet.size > 1) { c.camSet.delete(id); c.camSet.add(id); } const n = SKILLS[id].pay * RANK_PAY[r] * this.mean * (1 + c.chain) * this.now * c.w * (c.gold ? 5 : 1); c.made += n; this.pay(n, c.x, c.y, false, id);
+  }
+  watch(c, sp, mv) { // spots what a car can do, from how it drives
+    const t = this.track, k = c.v / sp.vmax, i = c.i, turn = Math.abs(t.curv[i]) > .009;
+    if (k > .92) { c.fl = (c.fl || 0) + DT; if (c.fl > 1.5 && !c.fd) { c.fd = true; this.hit(c, 'flat'); } } else { c.fl = 0; if (k < .85) c.fd = false; }
+    if (turn) { if (c.b0 === undefined) { c.b0 = c.top; c.bv = c.bn = c.bp = 0; } c.bv += k; c.bn++; if (t.wet) { const q = c.v * c.v * Math.abs(t.curv[i]) / (sp.grip * t.grip[i]); if (q > c.bp) c.bp = q; } }
+    else { if (c.b0 !== undefined) { if (c.top - c.b0 >= 5) { const v = c.bv / c.bn; if (c.lateB) this.hit(c, 'late'); if (v > .75) this.hit(c, 'corner'); if (t.night && v > .65) this.hit(c, 'night'); if (t.wet && c.bp > .64) this.hit(c, 'rain'); } c.b0 = undefined; c.lateB = false; }
+      if (c.out[1] < -.3 && k > .75 && !c.lateB) for (let q = 1; q <= 6; q++) if (Math.abs(t.curv[(i + q) % t.N]) > .009) { c.lateB = true; break; } }
+    if (c.off > .6) c.clean = false; if (c.lap > (c.cl || 0)) { c.cl = c.lap; if (c.clean) this.hit(c, 'clean'); c.clean = true; }
+    if (t.near[i]) { const q = t.rocks[t.near[i] - 1], d = Math.hypot(q.x - c.x, q.y - c.y) - q.r - 3; if (c.rk !== t.near[i]) { c.rk = t.near[i]; c.rd = 99; } if (d < c.rd) c.rd = d; } else if (c.rk) { if (c.rd < 5) this.hit(c, 'thread'); c.rk = 0; }
+    if (mv.length) { let b = -1, bd = 40; for (let q = 0; q < mv.length; q++) { const p = mv[q], dx = p.x - c.x, dy = p.y - c.y; if (dx < 40 && dx > -40 && dy < 40 && dy > -40) { const d = Math.hypot(dx, dy) - p.r - 3; if (d < bd) { bd = d; b = q; } } } if (b >= 0) { if (c.tq !== b) { c.tq = b; c.td = 99; } if (bd < c.td) c.td = bd; } else if (c.tq >= 0) { const g = (i - mv[c.tq].i + t.N) % t.N; if (c.td < 5 && g < 12 && g > 0) this.hit(c, 'thread'); c.tq = -1; } }
+    const z = t.ice[i]; if (z !== (c.iz || 0)) { if (c.iz && c.iv > 90 && c.top - c.i0 >= 12) this.hit(c, 'ice'); c.iz = z; c.iv = 999; c.i0 = c.top; } else if (z && c.v < c.iv) c.iv = c.v;
+    if (c.jumped) { c.jumped = false; this.hit(c, 'air'); }
+  }
+  passing(mv) { // who overtook whom. A pair counts once a lap
+    const A = this.cars, n = Math.min(128, A.length), N = this.track.N, R = this.rel;
+    for (let a = 0; a < n; a++) { const c = A[a]; if (!c.alive || c.wait > 0 || c.top < N / 2 || c.twin) continue; const at = c.base + c.top;
+      for (let b = 0; b < n; b++) { const o = A[b]; if (a === b || !o.alive) continue; const d = at - o.base - o.top, k = a * 128 + b; if (d <= -2) { if (R[k] <= 0 || R[k] < c.lap + 1) R[k] = -1; } else if (d >= 2 && R[k] === -1) { R[k] = Math.min(120, c.lap + 1); this.hit(c, 'over'); } }
+      for (let b = 0; b < mv.length; b++) { const m = this.track.movers[b], d = at - m.s0 - m.v * this.t / STEP, k = a * 16 + b; if (d <= -2) { if (this.relT[k] <= 0 || this.relT[k] < c.lap + 1) this.relT[k] = -1; } else if (d >= 2 && this.relT[k] === -1) { this.relT[k] = Math.min(120, c.lap + 1); this.hit(c, 'over'); } } }
   }
   step() { // one tick of the track
-    const s = this.s, t = this.track, sp = spec(s), nt = net(s), all = this.mult(), whole = laps(s), metre = .035 * all; let live = 0;
-    const save = lv(s, 'guard') * .1 * (carOf(s).guard || 1);
-    for (const c of this.cars) {
-      if (!c.alive) continue; const m = c.pet ? all * 2 : all;
-      const before = c.top, lapped = c.lap, on = driveAI(t, c, sp, nt);
-      if (!on) {
-        if (c.shield || (c.saved < 3 && this.r() < save)) { c.shield = Math.max(0, c.shield - 1); c.saved++; c.x = t.px[c.i]; c.y = t.py[c.i]; c.a = t.ang[c.i]; c.v *= .4; this.emit('saved', { x: c.x, y: c.y }); }
-        else { c.alive = false; c.crash = true; s.crashes++; this.crashes.push({ x: c.x, y: c.y, i: c.i, g: s.trackGen }); if (this.crashes.length > 90) this.crashes.shift(); if (c.made && fork(s, 'style') === 0) { this.pay(c.made, c.x, c.y, true); } }
-      } else if (c.idle > 1.5) c.alive = false;
+    const s = this.s, t = this.track, sp = spec(s), nt = net(s), all = this.now = this.mult(), whole = laps(s) * t.N, mv = t.movers.length ? t.movers.map(m => mover(t, m, this.t)) : NONE; let live = 0, ranked = 0;
+    for (let q = 0; q < this.cars.length; q++) {
+      const c = this.cars[q]; if (!c.alive) continue; if (c.wait > 0) { c.wait -= DT; live++; ranked++; continue; } const m = all * c.w, before = c.top, lapped = c.lap;
+      if (this.rewOn && !c.twin && !c.ghost && !c.retry && c.n % 15 === 0) { const S = c.snaps = c.snaps || []; S.push({ x: c.x, y: c.y, a: c.a, v: c.v, i: c.i, prog: c.prog, time: c.time, lap: c.lap, lapAt: c.lapAt, edge: c.edge, top: c.top, n: c.n, gas: c.gas, jerk: c.jerk, chain: c.chain, links: c.links, kind: c.kind, base: c.base }); if (S.length > 5) S.shift(); }
+      if (!driveAI(t, c, sp, c.net || nt, mv)) this.crash(c, all); else if (c.idle > 1.5) { c.alive = false; c.why = 'slow'; }
+      if (c.alive) this.watch(c, sp, mv);
       if (c.out[1] < -.2 && c.v > 70) c.brakes++;
       if (c.top > before) {
-        s.dist += (c.top - before) * STEP * METRE; this.earn((c.top - before) * metre); this.made += (c.top - before) * metre;
-        for (let j = 0; j < s.open; j++) if (s.plots[j]) { const o = this.stops[j] - c.base; if (Math.floor((c.top - o) / t.N) > Math.floor((before - o) / t.N) && c.top >= o && (o > 0 || before > 0)) this.visit(c, j, m); }
-        if (c.lap > lapped) { const n = lapPay(s) * (1 + c.mult) * (c.gold ? goldPay(s) : 1) * m; if (n) { c.made += n; this.pay(n, c.x, c.y, c.gold); } }
+        s.dist += (c.top - before) * STEP * METRE;
+        for (let p = before + 1; p <= c.top; p++) { const i = (t.start + c.base + p) % t.N, j = this.at[i]; if (j >= 0) this.visit(c, j, m); if (i === this.goalAt && this.bounty > 0 && !c.twin) { const n = this.bounty; this.bounty = 0; this.wallPaid = true; this.pay(n, c.x, c.y, true); this.emit('wall', { n, x: c.x, y: c.y }); } }
+        if (c.lap > lapped) { const n = fans(lv(s, 'crowd')) * (1 + c.chain) * (c.gold ? 5 : 1) * m; c.made += n; this.pay(n, c.x, c.y, c.gold); }
       }
-      if (c.lap >= whole) { c.done = true; c.alive = false; if (!s.isPassed && !this.lined) { this.lined = true; this.emit('line', { x: c.x, y: c.y }); } }
-      if (c.alive) live++;
+      if (c.lap * t.N >= whole) { c.done = true; c.alive = false; this.finish(c); }
+      if (c.alive) { live++; if (!c.twin && !c.ghost) ranked++; }
     }
-    this.t += DT; this.live = live; if (!live || this.t > 60 * whole) this.endGen();
+    this.t += DT; this.live = live; if ((this.ticks = (this.ticks | 0) + 1) % 10 === 0) this.passing(mv);
+    if (!ranked || this.t > 45 * laps(s) || this.t > this.limit) this.endGen();
+  }
+  crash(c, all) {
+    const s = this.s, t = this.track;
+    if (c.shield || (lv(s, 'tow') && !c.towed)) {
+      if (c.shield) { c.shield--; const R = s.plots.some(p => p && p.k === 'ring' && p.alt === 1); if (!R) { c.chain = 0; c.links = 0; } } else { c.towed = true; c.w *= .5; }
+      if (c.mark < 0) c.mark = c.top; c.saved++; let i = c.i; if (c.why === 'gap') for (let k = 0; k < 6; k++) if (t.gap[(i + k) % t.N]) { i = (i + k + 1) % t.N; c.prog += k + 1; break; } if (t.near[i]) while (t.near[i]) { i = (i + 1) % t.N; c.prog++; }
+      c.i = i; c.x = t.px[i]; c.y = t.py[i]; c.a = t.ang[i]; c.v = Math.max(60, c.v * .4); this.emit('saved', { x: c.x, y: c.y, tow: !!c.towed }); return;
+    }
+    c.alive = false; c.crash = true; s.crashes++; if (c.twin || c.ghost) return;
+    this.crashes.push({ x: c.x, y: c.y, i: c.i, g: s.trackGen, why: c.why }); if (this.crashes.length > 90) this.crashes.shift();
+    const f = fork(s, 'wreck'), n = c.made * (f === 0 ? 1 : f === 1 ? 0 : .5); if (n) { this.spill.push({ x: c.x, y: c.y, i: c.i, n }); if (this.spill.length > 60) this.spill.shift(); this.emit('spill', { x: c.x, y: c.y, n }); }
+    if (this.spot && !this.wallPaid && lv(s, 'wall') && Math.min(Math.abs(c.i - this.spot.i), t.N - Math.abs(c.i - this.spot.i)) < 7) this.bounty = Math.min((s.calm || s.rate) * 10, this.bounty + (s.calm || s.rate) * .5);
+    if (this.rewOn && c.snaps && c.snaps.length) { const z = c.snaps[0], k = Object.assign(this.car(mutate(c.brain, this.r, this.amount() * Math.pow(this.step1(), this.r() * 2 - 1)), z.i), z, { retry: true, shield: 0, wait: .5, clean: false }); k.v5 = { b: k.brain, sum: 0, n: 0 }; this.retries++; this.cars.push(k); this.emit('retry', { x: z.x, y: z.y }); }
+  }
+  finish(c) { // a finished run pays everything the car earned once more, times the road
+    const s = this.s, f = fork(s, 'wreck'), first = !s.isPassed; if (this.limit === Infinity) this.limit = this.t * 1.6 + 1; const n = c.made * (f === 1 ? 1.5 : 1); this.pay(n, c.x, c.y, true);
+    if (this.frenzy > 0 && lv(s, 'encore') && this.longer < 3) { this.longer++; this.frenzy += 4; }
+    if (!first || c.twin || c.ghost) return; const tries = s.trackGen + 1; s.isPassed = true; s.passed++; s.allPassed++; if (s.gen && tries === 1) s.quick++; let got = 0;
+    if (s.allPassed === 1) got = this.idea(8); else if (tries <= 3) got = this.idea(Math.max(1, onNow(s).length));
+    s.streak = tries === 1 ? s.streak + 1 : 0; s.bestStreak = Math.max(s.bestStreak, s.streak); this.emit('pass', { n, ideas: got, first: s.allPassed === 1, gens: tries, streak: s.streak, x: c.x, y: c.y });
+    if (tries === 1) { this.hat = (this.hat || 0) + 1; if (this.hat >= 3 && lv(s, 'luck3')) { this.hat = 0; this.start(); } } else this.hat = 0;
+    if (s.allPassed >= 3 && !s.haz.rain) this.addHaz(WORLDS[0].haz); // the first two roads are dry
+  }
+  addHaz(id) { // a new world brings its hazard and switches it on
+    const s = this.s; if (s.haz[id]) return; const on = onNow(s); if (on.length >= slots(s)) s.haz[on.sort((a, b) => s.haz[b].l - s.haz[a].l)[0]].on = false;
+    s.haz[id] = { l: 1, on: true, tests: [], skips: 0, n: 0 }; this.dirty = true; this.emit('newhaz', { id });
   }
   endGen() {
-    const s = this.s, t = this.track, whole = laps(s) * t.N, ranked = this.cars.map(c => ({ c, f: this.fitness(c) })).sort((a, b) => b.f - a.f), top = ranked[0].c, done = ranked.filter(x => x.c.done).length, best = Math.min(1, top.top / whole);
-    const pets = ranked.filter(x => x.c.pet).map(x => x.c), was = this.far; this.champ = s.brain = top.brain; this.elite = [...new Set([top, ...pets, ...ranked.slice(0, Math.max(3, this.cars.length * .2 | 0)).map(x => x.c)])].map(c => c.brain); s.gen++; s.trackGen++; if (pets.length) s.taught++;
-    if (!this.drill) { this.flat = top.top > was + 8 ? 0 : this.flat + 1; this.far = Math.max(was, Math.min(whole, top.top)); if (this.far > was + 8 && !s.isPassed) this.emit('record', { p: this.far / whole, x: top.x, y: top.y }); }
-    this.learn(top, done, ranked.length);
-    for (const { c } of ranked) if (c.done && c.best && (!s.bestLap || c.best < s.bestLap)) s.bestLap = c.best;
-    s.hist.push({ p: best, done, n: ranked.length }); if (s.hist.length > 40) s.hist.shift();
-    const d = (1 + best * 3 + done * .3) * dataMult(s) * this.extra; this.addData(d); this.emit('data', { n: d });
-    if (top.done && !s.isPassed) {
-      s.isPassed = true; s.passed++; s.allPassed++; if (s.trackGen === 1) s.quick++; s.streak = s.trackGen <= 3 ? s.streak + 1 : 0; s.bestStreak = Math.max(s.bestStreak, s.streak);
-      const n = Math.max(finishPay(s) * this.mult(), s.rate * 20), data = 6 * dataMult(s); this.pay(n); this.addData(data); this.passedAt = s.trackGen; if (s.hard + 1 > s.level) { s.level = s.hard + 1; this.emit('level', { n: s.level }); this.lesson('level' + s.level); } this.emit('pass', { n, data, gens: s.trackGen, streak: s.streak });
+    const s = this.s, t = this.track, whole = laps(s) * t.N, R = this.cars.filter(c => !c.twin && !c.ghost), rs = R.map(c => ({ v: c.v5, c, f: this.fitness(c) })).sort((a, b) => b.f - a.f), ended = c => c.done && c.mark < 0;
+    const done = R.filter(c => c.done).length, far = R.reduce((a, c) => c.top > a.top ? c : a), was = s.bestTop, first = !s.allPassed; for (const c of R) if (c.vet) { c.vet.done = +ended(c); c.vet.runs++; }
+    note(rs); const petted = R.find(c => c.pet), all = [...new Set([...rs.map(x => x.v), ...this.pool, ...this.vets])].sort((a, b) => est(b) - est(a)), keep = first ? 3 : 5;
+    this.vets = all.slice(0, keep); this.parents = all.slice(0, 5); this.pool = all.slice(keep, 8); this.pet = petted ? petted.brain : null; this.champ = s.brain = this.vets[0].b;
+    s.vets = this.vets.map(v => ({ b: Array.from(v.b, x => +x.toFixed(4)), sum: +v.sum.toFixed(4), n: v.n })); s.gen++; s.trackGen++; if (!s.past.length) this.keepPast(0, R[R.length - 1].brain);
+    const best = Math.min(1, far.top / whole), passedBest = !this.drill && far.top > was + 8; if (!this.drill) { this.flat = passedBest ? 0 : this.flat + 1; s.bestTop = Math.max(was, Math.min(whole, far.top)); if (passedBest && !s.isPassed) this.emit('record', { p: s.bestTop / whole, x: far.x, y: far.y }); }
+    if (done && !s.past.some(p => p.n)) this.keepPast(s.gen, this.champ);
+    for (const c of R) if (c.done && c.best && (!s.bestLap || c.best < s.bestLap)) s.bestLap = c.best;
+    s.hist.push({ p: best, done, n: R.length }); if (s.hist.length > 40) s.hist.shift(); if (!this.drill) s.okc += R.filter(c => c.vet && ended(c)).length;
+    this.emit('run', { far: { p: best, x: far.x, y: far.y }, done, n: R.length, passedBest, gen: s.gen, road: s.trackGen, brakes: far.brakes });
+    this.spot = this.hot(); this.goalAt = this.spot ? (this.spot.i + 8) % t.N : -1; this.lessons();
+    if (this.dirty) { if (!s.isPassed) s.streak = 0; this.newTrack(); return; }
+    if (s.allPassed && s.trackGen >= 3 && !this.drill) {
+      if (onNow(s).length) { const [up, down] = [[6, 3], [3, 1], [9, 6]][fork(s, 'dare') + 1], e = s.ease, top = Math.max(...onNow(s).map(k => s.haz[k].l)) - 1; s.ease = clamp(s.okc >= up ? e - 1 : s.okc < down ? e + 1 : e, 0, Math.max(0, top)); if (s.ease !== e) this.emit('ease', { n: s.ease }); }
+      if (!s.isPassed) s.streak = 0; this.newTrack(); return;
     }
-    if (!s.stay && s.isPassed && s.trackGen >= this.passedAt + 3) { this.newTrack(); return; }
-    if (!s.stay && !s.allPassed && this.flat >= 4) { this.newTrack(true); this.emit('easier'); return; } // a beginner that is stuck learns more from another road
-    if (!s.stay && !s.isPassed && s.hard > 0 && s.trackGen >= 25) { s.hard = Math.max(0, s.hard - 2); this.newTrack(true); this.emit('easier'); return; }
-    this.spawn(this.elite);
+    if (first && !s.allPassed && this.flat >= STUCK) { s.trackSeed = this.r() * 2 ** 31 | 0; s.bestTop = 0; s.trackGen = 0; s.hist = []; this.build(); this.spawn(); this.emit('track', { easier: true }); return; } // a beginner that is stuck learns more from another road
+    this.spawn();
   }
-  // ---------- Learning ----------
-  learn(top, done, n) { // what the best car of this run shows that it can do now
-    const s = this.s, t = this.track, own = !this.drill; if (++this.logAt >= s.every || !s.log.length) { this.logAt = 0; s.log.push(s.level); if (s.log.length > 120) { s.log = s.log.filter((_, i) => i % 2 === 0); s.every *= 2; } }
-    if (!s.past.length) this.keep(0); if (own && top.top > this.bend) this.lesson('bend'); if (top.top > t.N / 2) this.lesson('half'); if (top.top >= t.N) this.lesson('lap'); if (top.done) this.lesson('done');
-    if (own && t.rocks.length && top.top > Math.min(...t.rocks.map(r => (r.i - t.start + t.N) % t.N)) + 6) this.lesson('rock'); if (top.done && top.brakes > 15) this.lesson('brake'); if (done * 2 >= n) this.lesson('class'); if (top.done && s.trackGen === 1 && s.gen > 1) this.lesson('new');
+  // ---------- Practice and the driving test, on roads nobody sees ----------
+  lessons() {
+    const s = this.s, act = onNow(s).filter(k => s.haz[k].l < MAXL), key = k => s.haz[k].l + s.haz[k].skips, id = act.length ? act.reduce((a, b) => key(a) <= key(b) ? a : b) : null, haz = id ? { [id]: s.haz[id].l } : this.levels();
+    this.queue = this.queue.filter(j => j.kind !== 'exam'); const eight = [...this.vets, ...this.pool].slice(0, 8);
+    if (id && s.allPassed && !this.queue.some(j => j.kind === 'test')) this.queue.unshift(this.job('test', haz, this.vets.slice(), rs => { note(rs); this.mark(id, haz[id], rs.filter(x => x.c.done).length / rs.length); }));
+    if (eight.length > 1) for (let q = 0; q < lv(s, 'exam'); q++) this.queue.push(this.job('exam', haz, eight, note)); const i = this.queue.findIndex(j => j.kind === 'home'); if (i >= 0) this.queue.push(...this.queue.splice(i, 1));
   }
-  lesson(id) { const s = this.s, k = LESSONS.findIndex(l => l[0] === id); if (k < 0 || s.learned[id] !== undefined) return; s.learned[id] = s.gen; const n = (3 + k * 3) * dataMult(s); this.addData(n); if (MILE.includes(id)) this.keep(s.gen); this.emit('learned', { id, name: LESSONS[k][1], text: LESSONS[k][2], n }); }
-  keep(n) { const s = this.s, b = n ? this.champ : this.cars[0].brain; s.past.push({ n, b: Array.from(b, x => +x.toFixed(3)), ...net(s) }); if (s.past.length > 9) s.past.splice(1, 1); }
-  teachers() { return 1 + lv(this.s, 'tutor'); }
-  teach(c) { // the next group copies this car more
-    if (this.race || !this.cars.includes(c)) return false; if (c.pet) { c.pet = false; return false; } const now = this.cars.filter(x => x.pet); if (now.length >= this.teachers()) now[0].pet = false; return c.pet = true;
+  job(kind, haz, who, apply) { return { kind, haz, who, apply, seed: this.r() * 2 ** 31 | 0, shape: worldOf(this.s).shape, res: [], car: null, track: null }; }
+  // Works through the hidden drives for about that many milliseconds. Call it every frame.
+  think(ms) {
+    const end = now() + ms; if (!this.queue.length) return false; const sp = spec(this.s), nt = net(this.s);
+    while (this.queue.length) {
+      const q = this.queue[0]; if (!q.track) { q.track = makeTrack(q.seed, q.shape, HALF, q.haz); if (now() >= end) return true; } const t = q.track, v = q.who[q.res.length], c = q.car = q.car || Object.assign(newCar(t, v.b), { whole: 2 * t.N });
+      for (let k = 0; k < 60 && c.alive; k++) { if (!driveAI(t, c, sp, nt, t.movers.length ? t.movers.map(m => mover(t, m, c.time)) : NONE) || c.idle > 1.5 || c.time > 120) c.alive = false; else if (c.lap >= 2) { c.done = true; c.alive = false; } }
+      if (!c.alive) { q.res.push({ v, c, f: this.fitness(c) }); q.car = null; if (q.res.length === q.who.length) { this.queue.shift(); q.apply(q.res); } }
+      if (now() >= end) return this.queue.length > 0;
+    }
+    return false;
+  }
+  mark(id, l, share) { // the result of a driving test
+    const s = this.s, h = s.haz[id]; if (!h || h.l !== l) return; h.tests.push(share); const need = 3 + l; if (h.tests.length > need) h.tests.shift(); h.n++; this.emit('test', { id, share, l });
+    if (h.tests.length >= need && h.tests.reduce((a, b) => a + b, 0) / need >= PASS && l < MAXL) { h.l++; h.tests = []; h.skips = 0; h.n = 0; this.dirty = true; const n = this.idea(4 * h.l); this.keepPast(s.gen, this.champ); this.emit('hazard', { id, l: h.l, ideas: n }); }
+    else if (h.n % 15 === 0) h.skips++;
+  }
+  bar(id) { const h = this.s.haz[id]; if (!h) return null; const n = h.tests.length; return { p: n ? h.tests.reduce((a, b) => a + b, 0) / n : 0, need: PASS, n, of: 3 + h.l }; }
+  homework(rounds) { // catches up on practice after time away: rounds of 20 drives
+    const s = this.s, act = onNow(s), id = act[rounds % act.length], who = [...new Set([...this.vets, ...this.pool])].slice(0, 8), vets = this.vets; if (rounds < 1 || !who.length) return; while (who.length < 20) who.push({ b: this.kid(), sum: 0, n: 0 });
+    this.queue.push(Object.assign(this.job('home', id ? { [id]: s.haz[id].l } : {}, who, rs => { note(rs); const all = [...new Set([...this.vets, ...who])].sort((a, b) => est(b) - est(a)); this.pool = all.filter(v => !this.old.has(v)).slice(0, 5); this.homeDone = (this.homeDone || 0) + 20; if (rounds > 1) this.homework(rounds - 1); else { this.emit('home', { n: this.homeDone }); this.homeDone = 0; } }), { rounds }));
+  }
+  keepPast(n, b) { const s = this.s; s.past.push({ n, b: Array.from(b, x => +x.toFixed(3)), ...net(s) }); if (s.past.length > 9) s.past.splice(1, 1); }
+  // ---------- Your part in the lessons ----------
+  teach(c) { // half of the next class copies this car
+    if (!lv(this.s, 'teach') || this.race || !this.cars.includes(c) || c.twin || c.ghost) return false; if (c.pet) { c.pet = false; return false; } for (const x of this.cars) x.pet = false; return c.pet = true;
   }
   hot() { // where most of the last cars crashed
-    const s = this.s, t = this.track, last = this.crashes.filter(c => c.g >= s.trackGen - 2); if (last.length < 4) return null; let best = null, n = 0; for (const c of last) { let m = 0; for (const d of last) { const k = Math.abs(c.i - d.i); if (Math.min(k, t.N - k) < 7) m++; } if (m > n) { n = m; best = c; } } return n >= 3 ? { x: best.x, y: best.y, i: best.i, n } : null;
+    const s = this.s, t = this.track, last = this.crashes.filter(c => c.g >= s.trackGen - 2); if (last.length < 4) return null; let best = null, n = 0; for (const c of last) { let m = 0; for (const d of last) { const k = Math.abs(c.i - d.i); if (Math.min(k, t.N - k) < 7) m++; } if (m > n) { n = m; best = c; } } return n >= 3 ? { x: best.x, y: best.y, i: best.i, n, why: best.why } : null;
   }
-  practise(runs = 3) { // the next runs start just before that place, so every car gets to try it
-    const h = this.hot(); if (!h || this.race || this.drill) return false; this.drill = { i: (h.i - 14 + this.track.N) % this.track.N, left: runs, at: h.i }; this.spawn(this.elite || (this.champ ? [this.champ] : [])); return true;
+  practise() { // with Rewind: wrecks try again. Without: the next 3 runs start just before the hard spot
+    const s = this.s; if (this.race || !lv(s, 'hard')) return false; if (lv(s, 'rewind')) { if (this.cool > 0) return false; this.cool = 60; this.rew = 2; this.rewOn = true; return true; }
+    const h = this.hot(); if (!h || this.drill) return false; this.drill = { i: (h.i - 14 + this.track.N) % this.track.N, left: 3, at: h.i }; const t = this.cars.find(c => c.pet); if (t) this.pet = t.brain; this.spawn(); return true;
   }
+  restyle() { for (const v of new Set([...this.vets, ...this.pool])) if (v.n > 2) { v.sum *= 2 / v.n; v.n = 2; } } // the wishes changed, so old marks count less
+  setCoach(id, n) { const s = this.s; if (!Object.keys(COACH).includes(id)) return false; n = clamp(Math.floor(n) || 0, 0, 5); const rest = Object.keys(COACH).reduce((a, k) => a + (k === id ? 0 : s.coach[k]), 0); if (n + rest > coachPoints(s)) n = coachPoints(s) - rest; if (n < 0 || n === s.coach[id]) return false; s.coach[id] = n; this.restyle(); return true; }
+  equip(id) { const s = this.s, q = s.skills[id]; if (!q) return false; if (!q.on && Object.values(s.skills).filter(k => k.on).length >= lv(s, 'skill')) return false; q.on = !q.on; if (id === 'flat') this.restyle(); return true; }
+  traits(e) { // measured on three hidden roads that are the same for everybody. 0 to 1 each
+    if (e.traits) return e.traits; const sp = spec(this.s), nt = net(this.s), b = Float32Array.from(e.b || e), o = { finish: 0, speed: 0, flat: 0, smooth: 0, edge: 0, tidy: 0 };
+    for (const [seed, shape] of [[11, 'dunes'], [12, 'park'], [13, 'harbour']]) { const t = makeTrack(seed, shape, HALF), c = newCar(t, b); while (c.lap < 2 && c.time < 90 && driveAI(t, c, sp, nt) && c.idle < 1.5); const n = c.n, edge = Math.min(1, c.edge / n); o.finish += (c.lap >= 2) / 3; o.speed += Math.min(1, c.top * STEP / Math.max(1, c.time) / 210) / 3; o.flat += c.gas / n / 3; o.smooth += (1 - Math.min(1, 2 * c.jerk / n)) / 3; o.edge += edge / 3; o.tidy += (1 - edge) / 3; }
+    for (const k in o) o[k] = +clamp(o[k], 0, 1).toFixed(3); return o;
+  }
+  keep(i) { // saves the champion in the family book. i: the page to replace when all three are full
+    const s = this.s; if (!lv(s, 'family') || !this.champ || (s.family.length >= 3 && !(i >= 0 && i < 3))) return false; const b = Array.from(this.champ, x => +x.toFixed(4)), used = s.family.map(f => f.name), e = { name: NAMES.filter(n => !used.includes(n))[s.gen % (NAMES.length - used.length)], b, traits: this.traits({ b }), run: s.gen }; if (s.family.length >= 3) s.family[i] = e; else s.family.push(e); return e;
+  }
+  breed(i, j) { const F = this.s.family; if (!lv(this.s, 'breed') || !F[i] || !F[j] || i === j) return false; this.mix = [Float32Array.from(F[i].b), Float32Array.from(F[j].b)]; return true; }
+  // ---------- Time ----------
   tick(sec) { // real seconds, not track time
     const s = this.s; if (this.race) return;
-    s.rush = Math.max(0, s.rush - sec); s.turbo = Math.max(0, s.turbo - sec);
+    s.play += sec; s.rush = Math.max(0, s.rush - sec); s.turbo = Math.max(0, s.turbo - sec); if (this.cool > 0) this.cool = Math.max(0, this.cool - sec);
     if (this.frenzy > 0) { this.frenzy = Math.max(0, this.frenzy - sec); this.thrill = 1; if (!this.frenzy) { this.thrill = 0; this.rest = REST; this.emit('calm'); } }
-    else { this.rest = Math.max(0, this.rest - sec); this.thrill = Math.max(0, this.thrill - sec * .06 * (1 - lv(s, 'stamina') * .12)); }
-    this.madeFor += sec; if (this.madeFor >= 1) { const now = this.made / this.madeFor, k = 1 - Math.exp(-this.madeFor / 12); s.rate += (now - s.rate) * (s.rate ? k : 1);
-      const plain = now / (thrillPay(s, this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * (s.rush > 0 ? 3 : 1) * trackSpeed(s, this.thrill) / trackSpeed({ ...s, turbo: 0 })); s.calm += (plain - s.calm) * (s.calm ? k : 1); // without cheers and gifts: what the track earns alone
+    else { this.rest = Math.max(0, this.rest - sec); if (!(this.thrill >= 1 && lv(s, 'frenzy'))) this.thrill = Math.max(0, this.thrill - sec * .06 * (fork(s, 'mood') === 1 ? .3 : 1)); } // a full ring waits for your tap
+    this.madeFor += sec; if (this.madeFor >= 1) { const now = this.made / this.madeFor, k = 1 - Math.exp(-this.madeFor / 25); s.rate += (now - s.rate) * (s.rate ? k : 1);
+      const plain = now / (thrillPay(this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * (s.rush > 0 ? 3 : 1) * trackSpeed(s, this.thrill) / trackSpeed({ ...s, turbo: 0 })); s.calm += (plain - s.calm) * (s.calm ? 1 - Math.exp(-this.madeFor / 60) : 1); // without cheers and gifts: what the road earns alone
       this.made = this.madeFor = 0; }
-    this.fan = (this.fan || 0) + sec * lv(s, 'mascot'); while (this.fan >= 1) { this.fan--; this.cheer(true); }
-    this.crewAt = (this.crewAt || 0) + sec; if (this.crewAt < .5) return; this.crewAt = 0; if (s.crew) this.help();
+    this.crewAt = (this.crewAt || 0) + sec; if (this.crewAt < .5) return; this.crewAt = 0; this.help();
     for (const [id, name, goal, at, target] of TROPHIES) if (!s.tro.includes(id) && at(s) >= target) { s.tro.push(id); this.emit('trophy', { id, name, goal }); }
   }
   help() { // the crews bought with stars
-    const s = this.s; if (st(s, 'buyer')) for (let n = 0; n < 5; n++) { const k = Object.keys(DOCK).sort((a, b) => dockCost(s, a) - dockCost(s, b))[0]; if (!this.buy(k)) break; }
-    if (st(s, 'mason')) for (let n = 0; n < 5; n++) { const i = s.plots.map((p, i) => i).filter(i => s.plots[i]).sort((a, b) => levelCost(s, s.plots[a].k, s.plots[a].l) - levelCost(s, s.plots[b].k, s.plots[b].l))[0]; if (i === undefined || !this.raise(i)) break; }
-    if (st(s, 'scholar')) { const k = Object.keys(TREE).filter(k => seen(s, k) && !TREE[k].fork).sort((a, b) => treeCost(s, a) - treeCost(s, b))[0]; this.research(k); }
+    const s = this.s, on = k => lv(s, k) && !s.off[k], floor = s.coins * .8; // each crew leaves four fifths of what is there
+    if (on('mech')) for (let n = 0; n < 20; n++) { const k = cost(s, 'tickets') <= cost(s, 'crowd') ? 'tickets' : 'crowd'; if (!this.buy(k, 1, 0, floor)) break; }
+    if (on('mason')) for (let n = 0; n < 20; n++) { let i = -1, c = s.coins - floor * .8; s.plots.forEach((p, j) => { if (p && plotCost(s, j) <= c) { c = plotCost(s, j); i = j; } }); if (i < 0 || !this.raise(i)) break; }
+    if (on('trainer') && (this.flat > 1 || lv(s, 'rewind'))) this.practise();
   }
+  auto(id) { const s = this.s; if (!['mech', 'mason', 'trainer'].includes(id) || !lv(s, id)) return false; if (s.off[id]) delete s.off[id]; else s.off[id] = 1; return !s.off[id]; }
+  excite(n) { if (this.frenzy > 0) return; this.thrill = Math.min(1, this.thrill + n * (this.rest > 0 ? .15 : 1)); }
+  cheer(auto) { // auto: a held button. Pays a little and fills the ring
+    const s = this.s; if (this.race) return 0; const n = cheerPay(s) * (auto ? .4 : 1); this.earn(n); s.cheers++; this.excite(auto ? .03 : .07); return n;
+  }
+  fire() { if (this.race || !lv(this.s, 'frenzy') || this.thrill < 1 || this.frenzy > 0) return false; this.start(); return true; }
+  start() { const s = this.s; this.frenzy = frenzyTime(s); this.thrill = 1; this.longer = 0; s.frenzies++; this.emit('frenzy'); if (lv(s, 'wave')) { const c = this.cars.filter(c => c.alive && !(c.wait > 0)).sort((a, b) => b.top - a.top)[0]; if (c) { const m = this.mult() * c.w; for (let j = 0; j < PLOTS; j++) if (s.plots[j]) { this.visit(c, j, m, 'wave'); this.emit('stop', { j, wave: true }); } } } }
   // ---------- What the player does ----------
-  excite(n) { const s = this.s; if (this.frenzy > 0) return; this.thrill = Math.min(1, this.thrill + n * (this.rest > 0 ? .15 : 1)); if (this.thrill >= 1) { this.frenzy = 8 + lv(s, 'frenzy') * 2; s.frenzies++; this.emit('frenzy'); } }
-  cheer(quiet) {
-    const s = this.s, song = fork(s, 'song'); if (this.race) return 0; const n = cheerPay(s) * (quiet ? song === 0 ? 1 : .25 : song === 1 ? 3 : 1); this.earn(n); if (!quiet) s.cheers++;
-    this.excite(quiet ? song === 0 ? .024 : .006 : song === 1 ? .2 : .07);
-    return n;
+  buy(id, n = 1, side, cap = 0) { // returns how many levels were bought
+    const s = this.s, u = TREE[id], purse = { c: 'coins', i: 'ideas', s: 'star' }[u && u.cur]; let k = 0; if (!u || !seen(s, id)) return 0; const old = net(s);
+    while (k < n) { const c = priceAt(id, lv(s, id)); if (cap && s[purse] - c < cap) break; if (!(s[purse] >= c)) break; s[purse] -= c; s.tree[id] = lv(s, id) + 1; k++; } if (!k) return 0; if (u.fork) s.pick[id] = side ? 1 : 0;
+    const now = net(s), all = new Set([...this.vets, ...this.pool, ...this.parents].map(v => v.b)); this.cars.forEach(c => { if (!c.net) all.add(c.brain); }); for (const q of this.queue) for (const v of q.who) all.add(v.b); if (this.champ) all.add(this.champ); // what is new starts silent, so nobody forgets how to drive
+    if (now.hidden > old.hidden) all.forEach(b => silence(b, old.hidden, now.hidden)); if (now.rays > old.rays) all.forEach(b => silenceRays(b, old.rays, now.rays)); if (now.sense !== old.sense) all.forEach(b => silenceSense(b, 0)); if (now.jump !== old.jump) all.forEach(b => silenceSense(b, 1));
+    for (const f of s.family) { if (now.hidden > old.hidden) silence(f.b, old.hidden, now.hidden); if (now.rays > old.rays) silenceRays(f.b, old.rays, now.rays); if (now.sense !== old.sense) silenceSense(f.b, 0); if (now.jump !== old.jump) silenceSense(f.b, 1); }
+    if (id === 'start') s.tree.tickets = Math.max(lv(s, 'tickets'), 25 * lv(s, 'start')); this.emit('buy', { id, n: k }); return k;
   }
-  buy(k, many = 1) { // returns how many levels were bought
-    const s = this.s; let n = 0; while (n < many) { const c = dockCost(s, k); if (!(s.credits >= c)) break; s.credits -= c; s.lv[k]++; n++; }
-    if (n) this.emit('buy', { k, n }); return n;
+  choose(id, side) { if (fork(this.s, id) < 0) return false; this.s.pick[id] = side ? 1 : 0; return true; }
+  place(i, k) { // free, as often as you like. The plot keeps its level
+    const s = this.s, P = s.plots, old = P[i], q = STOPS[k]; if (!q || !(i >= 0 && i <= lv(s, 'land')) || (q.need && !lv(s, q.need)) || (old && old.k === k) || P.filter(p => p && p.k === k).length >= (k === 'twin' ? 1 : PER_KIND)) return false;
+    P[i] = { k, l: old ? old.l : 1 }; this.street(); this.emit('built', { i }); return true;
   }
-  openPlot() { const s = this.s, c = plotCost(s); if (!(s.credits >= c) || s.open >= PLOTS) return false; s.credits -= c; s.open++; return true; }
-  place(i, k) { // builds k on plot i. What stood there is paid back in full, so trying things out costs nothing.
-    const s = this.s, old = s.plots[i], c = levelCost(s, k, 0); if (i >= s.open || BUILD[k].need > s.top || (old && old.k === k) || s.credits + (old ? old.paid : 0) < c) return false;
-    s.credits += (old ? old.paid : 0) - c; s.plots[i] = { k, l: 1, paid: c }; this.emit('built', { i }); return true;
-  }
-  raise(i, many = 1) { const s = this.s, p = s.plots[i]; let n = 0; if (!p) return 0; while (n < many) { const c = levelCost(s, p.k, p.l); if (!(s.credits >= c)) break; s.credits -= c; p.paid += c; p.l++; n++; if (p.l % 10 === 0) this.emit('star', { i }); } return n; }
-  remove(i) { const p = this.s.plots[i]; if (!p) return 0; this.s.credits += p.paid; this.s.plots[i] = null; return p.paid; }
-  swap(a, b) { const P = this.s.plots; if (a >= this.s.open || b >= this.s.open) return false; [P[a], P[b]] = [P[b], P[a]]; return true; }
-  perk(i, n) { const p = this.s.plots[i]; if (!p || p.l < PERK_AT || p.perk === n) return false; p.perk = n ? 1 : 0; return true; }
-  choose(k, n) { if (fork(this.s, k) < 0) return false; this.s.pick[k] = n ? 1 : 0; return true; }
-  research(k, side) {
-    const s = this.s, c = treeCost(s, k); if (!seen(s, k) || !(s.data >= c)) return false;
-    const old = net(s); s.data -= c; s.tree[k] = lv(s, k) + 1; if (TREE[k].fork) s.pick[k] = side ? 1 : 0; const now = net(s), all = new Set([...(this.elite || []), ...this.cars.map(c => c.brain)]); if (this.champ) all.add(this.champ);
-    if (now.hidden > old.hidden) all.forEach(b => silence(b, old.hidden, now.hidden));
-    if (now.rays > old.rays) all.forEach(b => silenceRays(b, old.rays, now.rays));
-    if (k === 'sense') all.forEach(silenceSense);
-    if (k === 'width') this.track = makeTrack(s.trackSeed, worldOf(s).shape, width(s), s.hard); return true;
-  }
-  buyStar(k) {
-    const s = this.s, c = starCost(s, k); if (!starSeen(s, k) || !(s.star >= c)) return false; s.star -= c; s.stars[k] = st(s, k) + 1;
-    if (k === 'plots') s.open = Math.max(s.open, 1 + st(s, 'plots')); if (k === 'fleet') s.lv.cars = Math.max(s.lv.cars, st(s, 'fleet')); if (k === 'purse') this.s.credits += 100 * Math.pow(12, st(s, k)); return true;
-  }
-  goal() { const s = this.s, g = goalOf(s); if (g.at < g.target) return null; const n = Math.max(20, Math.min(s.rate * 45, g.i < 8 ? 60 * (g.i + 1) : Infinity)), data = Math.max(5, g.data) * Math.max(1, dataMult(s) / 2); this.earn(n); this.addData(data); s.got.push(g.i); while (s.got.includes(s.goal)) { s.got.splice(s.got.indexOf(s.goal), 1); s.goal++; } return { n, data }; }
+  raise(i, n = 1) { const s = this.s, p = s.plots[i]; let k = 0; if (!p) return 0; while (k < n) { const c = plotCost(s, i); if (!(s.coins >= c)) break; s.coins -= c; p.l++; k++; if (p.l % 10 === 0) this.emit('star', { i }); } if (k) this.street(); return k; }
+  special(i, side) { const p = this.s.plots[i]; if (!p || p.l < ALT_AT) return false; p.alt = side ? 1 : 0; this.street(); return true; }
+  swap(i, j) { const P = this.s.plots, a = P[i], b = P[j]; if (!a || !b || i === j) return false; P[i] = { ...b, l: a.l }; P[j] = { ...a, l: b.l }; for (const q of [i, j]) { if (P[q].l < ALT_AT) delete P[q].alt; } this.street(); return true; }
+  toggle(id) { const s = this.s, h = s.haz[id]; if (!h || (!h.on && onNow(s).length >= slots(s))) return false; h.on = !h.on; this.dirty = onNow(s).join() !== this.recipe; return true; } // the next run starts on a new road
+  reroll() { const s = this.s; if (!lv(s, 'reroll') || s.rolled || this.race || !s.allPassed) return false; s.streak = 0; this.newTrack(); s.rolled = true; return true; }
+  goal() { const s = this.s, g = goalOf(s); if (g.at < g.target) return null; const n = Math.max(10, Math.min(s.rate * 45, g.i < 8 ? 10 * (g.i + 1) : Infinity)), ideas = this.idea(g.ideas); this.earn(n); s.got.push(g.i); while (s.got.includes(s.goal)) { s.got.splice(s.got.indexOf(s.goal), 1); s.goal++; } return { n, ideas }; }
   balloon() {
-    const s = this.s, m = 1, x = this.r(); s.caught++;
-    if (x < .35) { const n = Math.max(40, s.rate * 20) * m; this.earn(n); return { kind: 'cash', n }; }
-    if (x < .55) { const n = Math.max(6, 12 * dataMult(s)) * m; this.addData(n); return { kind: 'data', n }; }
+    const s = this.s, x = this.r(); s.caught++;
+    if (x < .35) { const n = Math.max(40, s.rate * 20); this.earn(n); return { kind: 'cash', n }; }
+    if (x < .55) return { kind: 'ideas', n: this.idea(2 + s.top) };
     const kind = x < .8 ? 'rush' : 'turbo', n = 25; s[kind] = Math.min(600, s[kind] + n); return { kind, n };
   }
-  travel(w) { const s = this.s; if (w === s.world || w > s.top || w < 0 || this.race) return false; if (s.world === s.top) { s.topWon = s.won; s.topPaid = s.paid; }
-    s.world = w; s.won = w < s.top || s.topWon; s.paid = w < s.top || s.topPaid; s.isPassed = true; s.streak = 0; this.newTrack(true); return true; }
-  // After the Moon the road starts again, with quicker rivals and four times the pay.
-  nextTour() { const s = this.s; if (s.world !== WORLDS.length - 1 || !s.won) return false; s.tour = Math.min(60, s.tour + 1); s.world = 0; s.top = 0; s.won = s.paid = s.topWon = s.topPaid = false; s.isPassed = true; this.newTrack(true); return true; }
+  travel(w) { const s = this.s; if (w === s.world || !(w >= 0 && w <= s.top) || this.race) return false; s.world = w; s.streak = 0; s.lost = 0; this.addHaz(WORLDS[w].haz); this.newTrack(); this.emit('world', { w }); return true; }
   drive(id) { if (!this.s.cars.includes(id)) return false; this.s.car = id; return true; }
-  addAway(sec) { const s = this.s, w = awayTerms(s), paid = Math.min(sec, w.hours * 3600), got = Math.floor((s.calm || s.rate) * paid * w.share); if (got < 1) return null; const a = s.away || { got: 0, sec: 0, paid: 0 }; return s.away = { got: a.got + got, sec: a.sec + sec, paid: a.paid + paid }; }
+  addAway(sec) { const s = this.s, w = awayTerms(s), paid = Math.min(sec, w.hours * 3600), got = Math.floor((s.calm || s.rate) * paid * w.share); if (lv(s, 'home') && sec >= 60 && s.allPassed && !this.queue.some(j => j.kind === 'home')) this.homework(Math.min(15, Math.ceil(sec / 120))); if (got < 1) return null; const a = s.away || { got: 0, sec: 0, paid: 0 }; return s.away = { got: a.got + got, sec: a.sec + sec, paid: a.paid + paid }; }
   collectAway() { const a = this.s.away; if (!a) return 0; this.s.away = null; this.earn(a.got); return a.got; }
-  rebirth() { // the AI, cars, trophies and stars stay
-    const s = this.s; this.collectAway(); const gain = starGain(s); if (gain < 1 || this.race) return 0;
-    s.star += gain; s.allStar += gain; s.rebirths++;
-    if (!st(s, 'shelf')) { for (const k in s.tree) if (k !== 'start' && !TREE[k].keep) delete s.tree[k]; s.data = 0; }
-    Object.assign(s, { credits: st(s, 'purse') ? 100 * Math.pow(12, st(s, 'purse')) : 0, run: 0, rate: 0, calm: 0, world: 0, top: 0, tour: 0, won: false, paid: false, topWon: false, topPaid: false, open: 1 + st(s, 'plots'), plots: Array(PLOTS).fill(null), passed: 0, streak: 0, rush: 0, turbo: 0, isPassed: true, trackNo: 0, hard: Math.max(0, s.level - 12) });
-    for (const k in DOCK) s.lv[k] = 0; s.lv.cars = st(s, 'fleet'); this.thrill = this.frenzy = this.rest = this.made = this.madeFor = 0; this.newTrack(true); return gain;
+  rebirth() { // coins, ticket price, crowd and plot levels go. Everything else stays
+    const s = this.s; if (this.race) return 0; this.collectAway(); const gain = starGain(s); if (gain < 1) return 0; s.star += gain; s.starGot += gain; s.rebirths++;
+    Object.assign(s, { coins: 5, run: 0, rate: 0, calm: 0, rush: 0, turbo: 0 }); delete s.tree.crowd; s.tree.tickets = 25 * lv(s, 'start'); if (!s.tree.tickets) delete s.tree.tickets; s.plots = s.plots.map(p => p && { k: p.k, l: 1 });
+    this.thrill = this.frenzy = this.rest = this.made = this.madeFor = 0; this.keepPast(s.gen, this.champ); this.newTrack(); return gain;
   }
   // ---------- Cup races: a road the AI has not trained on ----------
   startRace(day) { // day: 'YYYY-MM-DD' for the daily race
-    const s = this.s; if (!this.champ || this.race || (!day && !(s.credits >= cupFee(s)))) return false; if (!day) { s.credits -= cupFee(s); s.paid = true; } this.line(day); return true;
+    const s = this.s; if (!this.champ || this.race || (!day && !cupNeed(s).ok)) return false; this.line(day); return true;
   }
   line(day) { // the cars on the grid
-    const s = this.s; const t = cupTrack(s, day), l = day ? Math.max(0, tierOf(s) - .6) : tierOf(s), sp = spec(s); if (day) sp.grip /= worldOf(s).grip;
-    const g = day ? 1 : worldOf(s).grip, rivals = RIVALS.map((name, i) => { const v = rivalSpec(l, i); v.grip *= g; return { name, spec: v, car: newCar(t, null) }; });
-    this.race = { track: t, day: day || null, world: day ? +day.replace(/-/g, '') % WORLDS.length : s.world, cars: [...rivals, { name: 'You', you: true, spec: sp, car: newCar(t, this.champ), crashes: 0, wait: 0 }], time: 0, over: false, prize: 0, push: 1, pushing: 0 };
+    const s = this.s, t = cupTrack(s, day), w = day ? Math.min(7, s.top) : s.world, rivals = RIVALS.map((name, i) => ({ name, spec: rivalSpec(w, i, day ? 0 : s.lost), car: newCar(t, null) }));
+    this.race = { track: t, day: day || null, world: day ? +day.replace(/-/g, '') % WORLDS.length : s.world, cars: [...rivals, { name: 'You', you: true, spec: spec(s), car: newCar(t, this.champ), crashes: 0, wait: 0 }], time: 0, over: false, prize: 0, push: 1, pushing: 0 };
     // Grid from the front: Priya, you, Otto, Mabel, a car length apart on alternate sides.
     this.race.cars.forEach((e, i) => { const c = e.car, back = [3, 2, 0, 1][i] * 2, side = (back % 4 ? 1 : -1) * t.half * .42, j = (t.start - back + t.N) % t.N; c.i = j; c.prog = -back; c.a = t.ang[j]; c.x = t.px[j] - Math.sin(c.a) * side; c.y = t.py[j] + Math.cos(c.a) * side; });
   }
   // Drives the coming cup in its head, without boosts: seconds behind the quickest rival (below 0 is ahead), or null if the AI would not finish.
   forecast() {
-    const s = this.s; if (!this.champ || this.race) return null; const key = [s.gen, s.races, s.world, s.tour, s.car, s.lv.tyres, s.lv.engine, s.rebirths, lv(s, 'width'), lv(s, 'eyes'), lv(s, 'brain'), lv(s, 'sense')].join(); if (this.dry && this.dry.key === key) return this.dry.gap;
+    const s = this.s; if (!this.champ || this.race) return null; const key = [s.gen, s.races, s.world, s.lost, JSON.stringify(s.pick), JSON.stringify(net(s))].join(); if (this.dry && this.dry.key === key) return this.dry.gap;
     this.line(); const R = this.race; R.dry = true; try { while (!R.over) this.stepRace(); } finally { this.race = null; }
     this.dry = { key, gap: R.cars[3].finish ? R.cars[3].finish - Math.min(...R.cars.slice(0, 3).map(e => e.finish || 1e9)) : null }; return this.dry.gap;
   }
   // Today's AI against copies of itself from earlier, on a road none of them has seen.
   startShow() {
-    const s = this.s; if (!this.champ || this.race || !s.past.length) return false; const n = s.past.length, some = [...new Set([0, n >> 1, n - 1])].map(i => s.past[i]), t = makeTrack(s.seed + s.races * 7907 + s.gen, worldOf(s).shape, Math.max(29, width(s)), Math.min(10, s.hard));
-    const cars = some.map(p => ({ name: p.n ? 'Run ' + short(p.n) : 'First run', spec: spec(s), net: { rays: p.rays, hidden: p.hidden, sense: p.sense }, car: newCar(t, Float32Array.from(p.b)), crashes: 0, wait: 0 }));
+    const s = this.s; if (!this.champ || this.race || !s.past.length) return false; const n = s.past.length, some = [...new Set([0, n >> 1, n - 1])].map(i => s.past[i]), t = makeTrack(s.seed + s.races * 7907 + s.gen, worldOf(s).shape, HALF, this.levels());
+    const cars = some.map(p => ({ name: p.n ? 'Run ' + short(p.n) : 'First run', spec: spec(s), net: { rays: p.rays, hidden: p.hidden, sense: p.sense, jump: p.jump }, car: newCar(t, Float32Array.from(p.b)), crashes: 0, wait: 0 }));
     this.race = { track: t, show: true, day: null, world: s.world, cars: [...cars, { name: 'Today', you: true, spec: spec(s), net: net(s), car: newCar(t, this.champ), crashes: 0, wait: 0 }], time: 0, over: false, prize: 0, push: 0, pushing: 0 };
     this.race.cars.forEach((e, i) => { const c = e.car, o = (i - (cars.length) / 2) * 9; c.x -= Math.sin(c.a) * o; c.y += Math.cos(c.a) * o; }); return true;
   }
   push() { const R = this.race; if (!R || R.over || R.push < .25 || R.pushing > 0) return false; R.push -= .25; R.pushing = 1.6; return true; } // your part in a race: four bursts of extra power
   stepRace() {
-    const R = this.race, t = R.track, s = this.s, nt = net(s); if (R.over) return; R.time += DT; R.pushing = Math.max(0, R.pushing - DT);
+    const R = this.race, t = R.track, s = this.s, nt = net(s); if (R.over) return; const mv = t.movers.length ? t.movers.map(m => mover(t, m, R.time)) : NONE; R.time += DT; R.pushing = Math.max(0, R.pushing - DT);
     for (const e of R.cars) {
       const c = e.car; if (c.done) continue;
       if (e.wait > 0) { e.wait -= DT; c.time += DT; if (e.wait <= 0) c.v = e.spec.vmax * .35; continue; } // rolling restart
       if (e.you || e.net) {
-        const sp = e.you && R.pushing > 0 ? { vmax: e.spec.vmax * 1.12, accel: e.spec.accel * 1.8, grip: e.spec.grip * 1.35 } : e.spec;
-        if (!driveAI(t, c, sp, e.net || nt) || c.idle > 2.5) { if (!R.dry) this.emit('off', { x: c.x, y: c.y }); e.crashes++; e.wait = 1; c.x = t.px[c.i]; c.y = t.py[c.i]; c.a = t.ang[c.i]; c.v = 0; c.idle = 0; } // marshals put the car back
+        const sp = e.you && R.pushing > 0 ? { ...e.spec, vmax: e.spec.vmax * 1.12, accel: e.spec.accel * 1.8, grip: e.spec.grip * 1.35 } : e.spec;
+        if (!driveAI(t, c, sp, e.net || nt, mv) || c.idle > 2.5) { if (!R.dry) this.emit('off', { x: c.x, y: c.y }); e.crashes++; e.wait = 1; let i = c.i, k = 0; while (k < 8 && (t.near[i] || t.gap[i] || t.gap[(i + 1) % t.N])) { i = (i + 1) % t.N; k++; } c.i = i; c.prog += k; c.x = t.px[i]; c.y = t.py[i]; c.a = t.ang[i]; c.v = 0; c.idle = 0; } // marshals put the car back, past what it hit
       } else rival(t, c, e.spec);
       if (c.lap >= RACE_LAPS) { c.done = true; e.finish = c.time; }
     }
@@ -657,27 +802,29 @@ class Game {
     if (!R.closes && R.cars.slice(0, 3).every(e => e.finish)) R.closes = R.time + 5; // seconds left for you to finish
     if (you.finish || R.time > 240 || R.time >= R.closes) {
       R.over = true; R.order = [...R.cars].sort((a, b) => (a.finish || 1e9) - (b.finish || 1e9) || (a.finish ? 0 : b.car.top - a.car.top) || !!b.you - !!a.you); // ties go to you
-      R.place = R.order.indexOf(you) + 1; R.crashes = you.crashes; R.won = R.place === 1; if (R.dry) return; s.races++; if (R.won) s.wins++;
+      R.place = R.order.indexOf(you) + 1; R.crashes = you.crashes; R.won = R.place === 1; if (R.dry) return; s.races++; if (R.won) s.wins++; if (!R.day) s.lost = R.won ? 0 : s.lost + 1;
       if (R.day) {
         if (s.daily.day !== R.day) Object.assign(s.daily, { day: R.day, best: 0, won: false }); const D = s.daily; if (you.finish && (!D.best || you.finish < D.best)) D.best = you.finish;
-        if (R.won && !D.won) { D.won = true; D.wins++; R.prize = cupPrize(s) * 2; R.star = 1 + Math.floor(s.rebirths / 3); s.star += R.star; s.allStar += R.star; this.earn(R.prize); } return;
+        if (R.won && !D.won) { D.won = true; D.wins++; R.prize = cupPrize(s); R.star = 1; s.star++; this.earn(R.prize); } return;
       }
       if (R.won) {
-        R.first = !s.won && s.world === s.top; R.prize = R.first ? cupPrize(s) : cupPrize(s) * .1; this.earn(R.prize); s.won = true;
-        if (R.first && s.world < WORLDS.length - 1) { s.top = s.world + 1; s.topWon = s.topPaid = false; R.opens = s.top; }
-        const car = CARS.find(c => c.need === s.world); if (car && !s.cars.includes(car.id)) { s.cars.push(car.id); R.car = car.id; }
+        const car = CARS[s.world + 1]; R.first = !s.cars.includes(car.id) || (s.world === s.top && s.top < WORLDS.length - 1);
+        if (R.first) { R.prize = cupPrize(s); if (!s.cars.includes(car.id)) { s.cars.push(car.id); R.car = car.id; } if (s.world === s.top && s.top < WORLDS.length - 1) R.opens = ++s.top; } else if (s.play >= s.cupAt) R.prize = s.rate * 12;
+        if (R.prize) { s.cupAt = s.play + 300; this.earn(R.prize); }
       }
     }
   }
   endRace() { this.race = null; }
 }
-function rival(t, c, sp) { // follows the centre line and brakes for corners
-  let lim = sp.vmax;
-  for (let k = 0; k < 24; k += 2) { const corner = Math.sqrt(sp.grip * .8 / Math.max(Math.abs(t.curv[(c.i + k) % t.N]), 1e-4)); lim = Math.min(lim, Math.sqrt(corner * corner + 2 * 200 * k * STEP * .8)); }
-  const j = (c.i + 2 + (c.v / 45 | 0)) % t.N, want = Math.atan2(t.py[j] - c.y, t.px[j] - c.x) - c.a;
-  drive(t, c, sp, clamp(Math.atan2(Math.sin(want), Math.cos(want)) * 5, -1, 1), clamp((lim - c.v) / 10, -1, 1));
+const CHAIN = 3, PASS = .6, STUCK = 4; // the driving test, and runs without progress before a beginner gets another road
+function rival(t, c, sp) { // follows the centre line and brakes for corners. It feels the ground, but nothing gets in its way
+  const N = t.N, g = t.grip[c.i]; let lim = sp.vmax;
+  for (let k = 0; k < 24; k += 2) { const j = (c.i + k) % N, corner = Math.sqrt(sp.grip * t.grip[j] * .8 / Math.max(Math.abs(t.curv[j]), 1e-4)); lim = Math.min(lim, Math.sqrt(corner * corner + 2 * 200 * g * k * STEP * .8)); }
+  const j = (c.i + 2 + (c.v / 45 | 0)) % N, want = Math.atan2(t.py[j] - c.y, t.px[j] - c.x) - c.a;
+  drive(t, c, sp, clamp(Math.atan2(Math.sin(want), Math.cos(want)) * 5, -1, 1), g * clamp((lim - c.v) / 10, -1, 1), sp.grip * g);
 }
-root.LD = { DT, STEP, W, H, CELL, GW, RACE_LAPS, RAYS, MAXR, IN, MAXH, GENES, METRE, SAVE, PLOTS, WORLDS, BUILD, DOCK, TREE, STARS, CARS, FOCUS, RIVALS, TROPHIES, GOALS, REST, PERKS, PERK_AT, LESSONS, fork, levelPay, mostly, goldPay, goldChance, Game, rng, clamp, makeTrack, newCar, newState, restore, short, kmh, lv, st, stars,
-  carOf, worldOf, carCount, laps, width, spec, net, trackSpeed, allPay, thrillPay, frenzyPay, cheerPay, dockCost, plotCost, levelCost, stopPay, lapPay, variety, treeCost, starCost, seen, starSeen, starGain, awayTerms, rivalSpec, tierOf, carReady, cupTrack, cupPrize, cupFee, goalOf, dataMult };
+root.LD = { DT, STEP, W, H, CELL, GW, RACE_LAPS, RAYS, MAXR, IN, MAXH, GENES, METRE, SAVE, PLOTS, HALF, MAXL, WORLDS, HAZ, STOPS, ALT_AT, PER_KIND, REACT, SKILLS, RANKS, COACH, TREE, NEWSTOP, CARS, RIVALS, TROPHIES, GOALS, REST, TRAITS, PLOT, Game, rng, clamp, makeTrack, mover, newCar, drive, driveAI, rival, newState, restore, short, kmh,
+  rankPay: r => RANK_PAY[r], lv, fork, seen, cost, effect, ticket, fans, carOf, worldOf, carCount, laps, spec, net, trackSpeed, slots, onNow, eased, roadPay, allPay, plotPay, plotCost, thrillPay, frenzyPay, frenzyTime, cheerPay, dishes, pairsOf, rumour, rankOf, starTotal, starGain, awayTerms, coachPoints, cupNeed, cupPrize, cupTrack, rivalSpec, goalOf };
+root.LD.Game.L = root.LD; // so that Game.L.mover works too
 if (typeof module !== 'undefined') module.exports = root.LD;
 })(typeof self !== 'undefined' ? self : globalThis);

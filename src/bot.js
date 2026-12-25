@@ -1,28 +1,48 @@
-// Plays the game at full tilt to check the pace of it. Usage: node bot.js [seed] [minutes] [cheers per second]
-const COACH = process.env.COACH !== '0', L = require('./engine.js'), seed = +process.argv[2] || 1, mins = +process.argv[3] || 60, taps = +(process.argv[4] ?? 2), g = new L.Game(L.newState(seed)), s = g.s;
-let tried = 0, acc = 0; const log = (t, m) => console.log((t / 60).toFixed(1).padStart(6) + ' ' + m), seenW = new Set(), fx = f => x => f(x);
-for (let t = 0; t < mins * 60; t += .1) {
-  acc += .1 * L.trackSpeed(s, g.thrill) / L.DT; while (acc >= 1) { acc--; g.step(); }
-  g.tick(.1); if (Math.random() < .1 * taps) g.cheer(); if (Math.random() < .1 / 60) g.balloon(); g.goal();
-  if (Math.round(t * 10) % 10 === 0) {
-    s.plots.forEach((p, i) => { if (p && p.perk === undefined) g.perk(i, (seed + i) % 2); }); if (COACH) { const h = g.hot(); if (h && !s.isPassed && s.trackGen > 3) g.practise(); if (!g.cars.some(c => c.pet)) g.teach(g.cars.filter(c => c.alive).sort((a, b) => b.top - a.top)[0]); }
-    for (const e of g.events) if (e.type === 'learned' || e.type === 'easier') log(t, e.type + ' ' + (e.name || '')); g.events.length = 0;
-    // buildings: put the best that is open on every plot, rings first
-    if (g.openPlot()) log(t, 'plot ' + s.open);
-    const kinds = Object.keys(L.BUILD).filter(k => L.BUILD[k].need <= s.top);
-    for (let i = 0; i < s.open; i++) if (!s.plots[i]) { const want = i === 0 && kinds.includes('ring') ? 'ring' : kinds.filter(k => k !== 'ring' && k !== 'stand' && L.levelCost(s, k, 0) <= s.credits).pop() || 'gate'; if (g.place(i, want)) log(t, 'built ' + want + ' on ' + (i + 1)); }
-      else { const best = kinds.filter(k => !['ring', 'stand'].includes(k)).pop(); if (s.plots[i].k !== best && L.levelCost(s, best, 0) * 40 < s.credits && i) { g.place(i, best); } }
-    for (let n = 0; n < 30 && (s.credits < L.cupFee(s) || !s.isPassed); n++) {
-      const opts = [...Object.keys(L.DOCK).map(k => [L.dockCost(s, k) * ({ speed: .5, cars: .6 }[k] || 1), () => g.buy(k), L.dockCost(s, k)]), ...s.plots.map((p, i) => p ? [L.levelCost(s, p.k, p.l), () => g.raise(i), 0] : null).filter(Boolean)].sort((a, b) => a[0] - b[0]);
-      if (!opts[0][1]()) break;
-    }
-    const k = Object.keys(L.TREE).filter(k => L.seen(s, k) && L.treeCost(s, k) < Infinity).sort((a, b) => L.treeCost(s, a) - L.treeCost(s, b))[0]; if (k && g.research(k, seed % 2) && s.tree[k] === 1) log(t, 'research ' + k);
-    if (s.isPassed && !seenW.has('p' + s.world + s.rebirths)) { seenW.add('p' + s.world + s.rebirths); log(t, 'FINISHED a track in ' + L.WORLDS[s.world].name + ', lesson ' + s.trackGen + ' pay/s ' + L.short(s.rate)); }
-    if (!s.won && s.isPassed && t - tried > 45 && s.credits >= L.cupFee(s)) { tried = t; g.startRace(); while (!g.race.over) g.stepRace(); const R = g.race; log(t, `race ${L.WORLDS[s.world].name} tour ${s.tour}: place ${R.place}, crashes ${R.crashes}, car ${L.carReady(s).toFixed(2)}, engine ${s.lv.engine} tyres ${s.lv.tyres}, credits/s ${L.short(s.rate)}`); g.endRace(); if (R.won) { if (!g.travel(s.top)) g.nextTour(); if (R.car) g.drive(['snow', 'plough', 'formula', 'rover'].includes(R.car) || s.cars.length < 5 ? R.car : s.car); } }
-    if (t > (s.at || 0) + 900 && L.starGain(s) > Math.max(15, s.allStar * .8)) { s.at = t; log(t, 'REBIRTH for ' + g.rebirth() + ' stars'); for (let n = 0; n < 50; n++) { const k = Object.keys(L.STARS).filter(k => L.starSeen(s, k)).sort((a, b) => L.starCost(s, a) - L.starCost(s, b))[0]; if (!g.buyStar(k)) break; } }
-  }
-  if (Math.round(t * 10) % 3000 === 0) log(t, `== level ${s.level} road ${s.hard} runs ${s.gen} ${L.short(s.credits)} | ${L.short(s.rate)}/s | data ${L.short(s.data)} | speed ${L.trackSpeed(s).toFixed(1)} cars ${L.carCount(s)} plots ${s.open} tickets ${s.lv.tickets} | stars for a rebirth ${L.starGain(s)}`);
-  if (process.env.WHY && Math.round(t * 10) % 300 === 0) log(t, `rate ${L.short(s.rate)} cash ${L.short(s.credits)} earned ${L.short(s.earned)} | allPay ${L.short(L.allPay(s))} ticket L${s.lv.tickets} world ${s.world}+${s.tour} stops ${L.short([...Array(12)].reduce((a, _, i) => a + L.stopPay(s, i), 0))} L${s.plots[0] && s.plots[0].l} lap ${L.short(L.lapPay(s))} crowd ${s.lv.crowd} frenzy ${L.frenzyPay(s)} speed ${L.trackSpeed(s).toFixed(1)} cars ${s.lv.cars} data ${L.short(s.allData)}`);
+// Plays the game like a sensible person to check its pace. Usage: node bot.js [seed] [minutes] [quiet]
+const L = require('./engine.js'), seed = +process.argv[2] || 1, mins = +process.argv[3] || 60, quiet = process.argv[4] === 'quiet', g = new L.Game(L.newState(seed)), s = g.s, r = L.rng(seed + 99);
+if (process.env.COSTS) for (const [k, v] of Object.entries(JSON.parse(require('fs').readFileSync(process.env.COSTS)))) if (Array.isArray(v)) L.TREE[k].at = v; else L.TREE[k].c = v; // to try other prices
+let best = 1; const M = {}, curve = [], income = {}, gaps = [], seenId = new Set(), buys = {}; let acc = 0, t = 0, lastBuy = 0, afford = 0, tried = -99, bornAt = 0, runs = 0, held = 0, fin = 0, cars = 0, races = 0, upAt = 0;
+const at = () => (t / 60).toFixed(1), log = m => { if (!quiet) console.log(at().padStart(6) + ' ' + m); }, mark = (k, m) => { if (M[k] === undefined) { M[k] = +at(); log('* ' + (m || k)); } };
+const visit = g.visit, pay = g.pay, finish = g.finish; let who = null, on = null; // who pays: a finish is shared out over what the car earned on its way
+g.visit = function (c, j, m, e) { const was = [who, on]; if (!e) who = s.plots[j] && s.plots[j].k; on = c; visit.call(this, c, j, m, e); [who, on] = was; };
+g.pay = function (n, x, y, b, sk) { const k = sk ? 'skill' : who || 'fans', q = n / (best = Math.max(best, s.rate)); if (who === 'finish') { const by = on.by || {}, sum = Object.values(by).reduce((a, b) => a + b, 0) || 1; for (const z in by) income[z] = (income[z] || 0) + q * by[z] / sum; } else { income[k] = (income[k] || 0) + q; if (on) { on.by = on.by || {}; on.by[k] = (on.by[k] || 0) + n; } } pay.call(this, n, x, y, b, sk); };
+g.finish = function (c) { const was = [who, on]; who = 'finish'; on = c; finish.call(this, c); [who, on] = was; }; const hit = g.hit; g.hit = function (c, id) { const was = [who, on]; who = null; on = c; hit.call(this, c, id); [who, on] = was; };
+const STREET = ['ring', 'gate', 'bell', 'stand', 'pit', 'rocket', 'lamp', 'camera', 'magnet', 'arch', 'dish', 'twin'];
+function build() { // a mix of everything that is there, with gates around the stands
+  const n = L.lv(s, 'land') + 1, have = Object.keys(L.STOPS).filter(k => !L.STOPS[k].need || L.lv(s, L.STOPS[k].need)); let want = STREET.filter(k => have.includes(k)); const fill = have.length > 2 ? ['gate', 'stand', 'gate', 'rocket', 'stand', 'ring', 'pit', 'lamp'].filter(k => have.includes(k)) : ['gate', 'stand', 'gate'].filter(k => have.includes(k)), cnt = {};
+  if (want.length > n) want = (n < 3 ? ['gate', 'stand'] : n < 5 ? ['ring', 'gate', 'stand', 'rocket'] : STREET).filter(k => have.includes(k)).slice(0, n); want.forEach(k => cnt[k] = 1); for (let q = 0; want.length < n && q < 60; q++) { const k = fill[q % fill.length]; if ((cnt[k] || 0) < 3) { cnt[k] = (cnt[k] || 0) + 1; want.splice(Math.min(want.length, 2 + q * 2), 0, k); } }
+  want.forEach((k, i) => { if (!s.plots[i] || s.plots[i].k !== k) { if (!g.place(i, k)) { const j = s.plots.findIndex(p => p && p.k === k); if (j >= 0 && s.plots[i]) g.swap(i, j); } } });
 }
-console.log(JSON.stringify({ tree: s.tree, plots: s.plots.map(p => p && p.k + p.l), tro: s.tro.length, goal: s.goal }));
-if (process.env.SAVE) require('fs').writeFileSync(process.env.SAVE, JSON.stringify({ ...s, saved: 0, brain: Array.from(s.brain), seen: { money: 1, shop: 1, tickets: 1, cheer: 1, goal: 1 } }));
+function shop() {
+  let n = 0; const buy = id => { if (g.buy(id, 1, (seed + id.length) % 2)) { n++; const key = id + ' ' + L.lv(s, id); buys[id] = (buys[id] || 0) + 1; if (!['tickets', 'crowd'].includes(id)) { (M.buys = M.buys || []).push(at() + ' ' + key); log('  ' + key); } return true; } };
+  for (const id of Object.keys(L.TREE).filter(k => L.TREE[k].cur === 'i' && L.seen(s, k)).sort((a, b) => L.cost(s, a) - L.cost(s, b)).slice(0, 1)) buy(id);
+  const named = Object.keys(L.TREE).filter(k => L.TREE[k].cur === 'c' && !['tickets', 'crowd'].includes(k) && L.seen(s, k) && L.cost(s, k) < Infinity).map(k => [L.cost(s, k), k]).sort((a, b) => a[0] - b[0]); for (const [c, k] of named) if (s.coins >= c) buy(k);
+  for (let q = 0; q < 40; q++) { // endless things, unless a named one is close
+    const o = ['tickets', 'crowd'].map(k => [L.cost(s, k) * (k === 'crowd' ? 2 : 1), () => buy(k), L.cost(s, k)]); s.plots.forEach((p, i) => { if (p) o.push([L.plotCost(s, i) * (1 + .15 * i), () => g.raise(i) && ++n, L.plotCost(s, i)]); }); o.sort((a, b) => a[0] - b[0]);
+    const next = named.length && named.find(x => x[0] > s.coins); if (next && next[0] - s.coins < s.rate * 45 && o[0][2] > s.coins * .1) break; if (!o[0][1]()) break;
+  }
+  if (n) { if (t > 60) gaps.push([t - lastBuy, +at()]); lastBuy = t; mark('first purchase'); build(); }
+}
+for (; t < mins * 60; t += .1) {
+  const play = Math.floor(t / 1200) % 3 !== 2; // two active stretches, then a lazy one
+  acc += .1 * L.trackSpeed(s, g.thrill) / L.DT; while (acc >= 1) { acc--; g.step(); } g.think(Infinity); g.tick(.1);
+  if (play && t % 60 < 35) { held += .1; if (held > .125) { held -= .125; g.cheer(true); } } if (g.thrill >= 1 && g.fire()) mark('first frenzy'); if (r() < .1 / 90) g.balloon(); if (r() < .05) g.goal();
+  for (const e of g.events) { if (e.type === 'pass' && e.first) mark('first finish'); if (e.type === 'newhaz') mark('hazard ' + e.id); if (e.type === 'react') { mark('pair ' + L.REACT[e.id].n); } if (e.type === 'skill') mark('skill ' + e.id); if (e.type === 'run') { runs++; fin += e.done; cars += e.n; } if (e.type === 'hazard' && e.id === L.cupNeed(s).id || e.type === 'world') upAt = s.gen; if (e.type === 'hazard' && !quiet) log('  ' + e.id + ' level ' + e.l); } g.events.length = 0;
+  if (Math.round(t * 10) % 10) continue;
+  if (!Number.isFinite(s.coins) || s.vets.some(v => !v.b.every(Number.isFinite))) throw Error('not a number at ' + at());
+  if (!s.plots[0]) g.place(0, 'gate'); if (Math.round(t) % (t < 600 ? 3 : 8) === 0) shop();
+  s.plots.forEach((p, i) => { if (p && p.l >= 10 && p.alt === undefined && p.k !== 'arch') g.special(i, (seed + i) % 2); });
+  for (const id in s.skills) if (!s.skills[id].on) g.equip(id); for (const k of Object.keys(L.COACH)) if (Object.values(s.coach).reduce((a, b) => a + b, 0) < L.coachPoints(s)) g.setCoach(k, Math.min(5, s.coach[k] + 1));
+  if (play && g.flat > 2) g.practise(); if (L.lv(s, 'family') && s.gen % 40 === 0 && s.family.length < 3) g.keep(); if (L.lv(s, 'breed') && s.gen % 9 === 0) g.breed(0, 1);
+  // hazards: the ones with the lowest level, always with the one the next cup asks for
+  if (Math.round(t) % 40 === 0 && !g.dirty) { const need = L.cupNeed(s), ids = Object.keys(s.haz).sort((a, b) => (b === need.id && !need.ok) - (a === need.id && !need.ok) || s.haz[a].l - s.haz[b].l).slice(0, !need.ok && s.gen - upAt > 20 ? 1 : Math.min(3, L.slots(s))); /* stuck: only that one */ for (const k of L.onNow(s)) if (!ids.includes(k)) g.toggle(k); for (const k of ids) if (!s.haz[k].on) g.toggle(k); }
+  if (L.cupNeed(s).ok && !s.cars.includes(L.CARS[s.world + 1].id) && t - tried > 40) { tried = t; g.startRace(); while (!g.race.over) { if (g.race.push >= .25 && g.race.time > 4) g.push(); g.stepRace(); } const R = g.race; races++; g.endRace(); log(`  cup ${L.WORLDS[s.world].name}: place ${R.place}, crashes ${R.crashes}`); if (R.won) { mark('won cup ' + (s.world + 1), `WON ${L.WORLDS[s.world].name} cup, tries ${races}, run ${s.gen}`); races = 0; if (R.opens) { g.travel(R.opens); mark('world ' + (s.world + 1)); } } }
+  if (L.starGain(s) >= Math.max(4, s.starGot * .35) && t - bornAt > 900) { const n = g.rebirth(); bornAt = t; mark('rebirth ' + s.rebirths, 'REBIRTH ' + s.rebirths + ' for ' + n + ' stars'); for (let q = 0; q < 40; q++) { const o = Object.keys(L.TREE).filter(k => L.TREE[k].cur === 's' && L.seen(s, k)).sort((a, b) => L.cost(s, a) * (a === 'fame' ? .5 : 1) - L.cost(s, b) * (b === 'fame' ? .5 : 1))[0]; if (!g.buy(o)) break; } build(); }
+  if (Math.round(t) % 30 === 0) curve.push(s.rate);
+  if (Math.round(t) % 600 === 0) log(`== ${L.short(s.coins)} coins, ${L.short(s.rate)}/s, ideas ${L.short(s.ideas)} of ${L.short(s.allIdeas)}, tickets ${L.lv(s, 'tickets')}, plot one ${s.plots[0].l}, runs ${s.gen}, finish ${(100 * fin / Math.max(1, cars)).toFixed(0)}%, road x${L.roadPay(s).toFixed(1)} eased ${s.ease}, ${Object.entries(s.haz).map(([k, h]) => k + h.l + (h.on ? '*' : '')).join(' ')}, stars ${s.starGot}+${L.starGain(s)}, speed ${L.trackSpeed(s)}`);
+  if (Math.round(t) % 600 === 0) fin = cars = 0;
+}
+const all = Object.values(income).reduce((a, b) => a + b, 0), top = Object.entries(income).sort((a, b) => b[1] - a[1]).map(([k, n]) => k + ' ' + Math.round(100 * n / all) + '%').join(', '); gaps.sort((a, b) => b[0] - a[0]);
+console.log(JSON.stringify({ seed, ...M, buys: undefined }).replace(/"/g, '')); if (quiet) console.log((M.buys || []).join(', '));
+console.log('income:', top, '| longest waits (s @ min):', gaps.slice(0, 5).map(x => x[0].toFixed(0) + '@' + x[1]).join(' '), '| waits over 90 s by hour:', [0, 1, 2, 3].map(h => gaps.filter(x => x[0] > 90 && Math.floor(x[1] / 60) === h).length).join(' '), '| street', s.plots.map(p => p ? p.k + p.l : '-').join(' '), '| runs', s.gen, 'peak', L.short(s.peak), 'ideas', L.short(s.allIdeas), 'pairs', s.found.length, 'skills', Object.keys(s.skills).length, 'trophies', s.tro.length, 'goal', s.goal, Object.entries(s.haz).map(([k, h]) => k + h.l).join(' '));
+if (process.env.CURVE) require('fs').writeFileSync(process.env.CURVE, JSON.stringify(curve));

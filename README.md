@@ -1,6 +1,6 @@
 # Learner Driver
 
-A browser game where you never touch the wheel. A small neural network learns to drive. Roads fill up with things it has to learn to avoid. You coach it: pick the cars the others copy, have them practise hard spots, and race today's driver against its younger selves. You build stops beside the road, raise prices, do research, cheer, win cups across eight worlds from a meadow to the Moon, and start over with stars that last.
+A browser game where you never touch the wheel. A small neural network learns to drive, live, in front of you. You choose what the road throws at it (rain, narrows, traffic, ice, night, wind, jumps, rocks), what it practises and how you coach it. You build a street of stops that work together, grow one connected upgrade tree, win cups across eight worlds from a meadow to the Moon, and begin again with stars that last.
 
 Play it at https://spryshrey2912.github.io/learner-driver/
 
