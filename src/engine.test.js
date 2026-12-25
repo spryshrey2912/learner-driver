@@ -33,4 +33,15 @@ const old = L.restore({ v: 2, seed: 8, brain: Array.from(s.brain), lv: { sensors
 // Time away pays part of the rate, for a limited time, once.
 const w = game(1, { rate: 10 }); w.addAway(3600 * 50); assert.strictEqual(w.s.away.got, 10 * 4 * 3600 * .5); assert.strictEqual(w.collectAway(), 72000); assert.strictEqual(w.collectAway(), 0);
 assert.deepStrictEqual([0, 999, 12345, 999999, 1e6, 1.5e9, 1e36].map(L.short), ['0', '999', '12.3K', '999K', '1M', '1.5B', '1aa']);
+// Learning: harder roads have more in the way, a finish raises the level, teachers and practice steer it, and copies of younger brains can race today's.
+assert(L.makeTrack(5, L.WORLDS[0].shape, 30, 0).rocks.length < L.makeTrack(5, L.WORLDS[0].shape, 30, 20).rocks.length); assert(s.level >= 1 && s.past.length >= 1 && s.learned.done !== undefined && L.levelPay({ ...s, level: 9 }) > L.levelPay(s));
+for (const seed of [1, 2, 3]) assert((g => until(g, () => g.s.passed > 0, 4e5))(game(seed)), 'a beginner always gets there'); // nobody buys or helps
+const t = game(7, { brain: Array.from(s.brain) }), pet = t.cars[1]; assert(t.teach(pet) && pet.pet && !t.teach(pet) && t.teach(pet) && t.teach(t.cars[2]) && !pet.pet, 'one teacher at first'); assert(!t.practise(), 'nothing to practise yet');
+for (let i = 0; i < 5; i++) t.crashes.push({ x: 0, y: 0, i: 40, g: 0 }); assert(t.hot() && t.practise(2) && !t.practise() && t.drill.at === 40); for (let i = 0; i < 1e5 && t.drill; i++) t.step(); assert(!t.drill, 'practice ends');
+const y = L.restore(clone({ ...s, brain: Array.from(s.brain) })), v = new L.Game(y), cash = v.s.credits; assert(v.startShow() && v.race.cars.length >= 2 && v.race.cars.filter(e => e.you).length === 1); while (!v.race.over) v.stepRace(); v.endRace(); assert(v.s.credits === cash && v.s.races === s.races, 'a show pays nothing');
+// Choices: a building at level 10, and research with two sides that can be swapped.
+const q = game(3, { credits: 1e12, data: 1e12 }); q.place(0, 'gate'); assert(!q.perk(0, 0), 'too early'); q.raise(0, 9); assert(q.perk(0, 1) && q.s.plots[0].perk === 1);
+for (const k in L.TREE) if (L.TREE[k].fork) { const f = game(3, { data: 1e15, credits: 1 }); for (let u = L.TREE[k].p; u; u = L.TREE[u].p) f.s.tree[u] = Math.max(f.s.tree[u] || 0, L.TREE[u].max); assert(f.research(k, 1) && L.fork(f.s, k) === 1 && f.choose(k, 0) && L.fork(f.s, k) === 0, k); }
+// Version 3 saves: dropped research is paid back, and an untrained copy is there to race.
+const v3 = clone({ ...g.s, brain: Array.from(g.s.brain), v: 3, data: 10, tree: { start: 1, shine: 1 } }); for (const k of ['level', 'hard', 'past', 'log', 'learned', 'pick']) delete v3[k]; const up = new L.Game(L.restore(v3)); assert(up.s.data === 410 && up.s.past.length === 1 && up.startShow());
 console.log('engine: all checks passed');

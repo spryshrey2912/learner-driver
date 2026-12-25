@@ -127,6 +127,16 @@ function stamp(S, kind, skin, a) {
   drawCar(q, c, 0, 0, A, rival ? 'rally' : skin, rival, paint); dusk = was; S.stamps.set(id, e); return e;
 }
 
+// What lies on the road in each world, drawn once for each look and size.
+function blockOf(S, k) {
+  const size = Math.round(k.r), look = k.v * 4 | 0, id = 'block' + size + look; let e = S.stamps.get(id); if (e) return e;
+  const z = S.cam.z, r = 24 * z, d = S.dpr; e = document.createElement('canvas'); e.r = r; e.width = e.height = Math.ceil(r * 2 * d); const q = e.getContext('2d'); q.scale(d, d);
+  const c = { z, c: S.cam.c, s: S.cam.s, x: r, y: r * 1.2 }, sh = new Path2D(), was = dusk; q.lineJoin = q.lineCap = 'round'; cast(sh, c, ngon(0, 0, size, 14), 9); q.fillStyle = rgba(C.shadow, C.dark ? .5 : .34); q.fill(sh); dusk = .3;
+  if (S.world === 4) { const f = level(c, 0, 0, .35 - look * .2); box(q, c, f, -size, size, -2, 2, 2, 9, '#f3ede2'); for (let i = -1; i < 2; i++) box(q, c, f, i * size * .62 - 2.4, i * size * .62 + 2.4, -2.2, 2.2, 2, 9, '#d9774a'); }
+  else THINGS[['hay', 'rockD', 'crates', 'snowman', '', 'logs', 'rockV', 'moonrock'][S.world]].draw(q, c, 0, 0, size / 9, look / 4 + .05, S);
+  dusk = was; S.stamps.set(id, e); return e;
+}
+
 // ---------- Things that stand in the landscape ----------
 // Each: r room it needs, h height (so that it never hides the road), draw(q, c, x, y, k size, v 0..1 its own chance, S)
 const uv = (c, x, y, h = 0) => [X(x, y, c), Y(x, y, h, c)];
@@ -400,7 +410,7 @@ function building(S, j, p) {
 }
 
 // ---------- The live scene ----------
-let S = null, vw = 0, vh = 0, dpr = 1, sx = 0, sy = 0, snap = true, veil = 0, plots = [], bump = new Float32Array(LD.PLOTS), bits = [], pops = [], calm = false, trail = [], folk = [], slow = 0, detail = 1, weak = false, now = 0;
+let S = null, vw = 0, vh = 0, dpr = 1, sx = 0, sy = 0, snap = true, veil = 0, plots = [], bump = new Float32Array(LD.PLOTS), bits = [], pops = [], calm = false, trail = [], folk = [], hotAt = null, mortar = [], slow = 0, detail = 1, weak = false, now = 0;
 let cam = { z: 1, x: 0, y: 0, c: 1, s: 0 };
 const cloud = document.createElement('canvas'), beam = document.createElement('canvas');
 { cloud.width = cloud.height = 128; const q = cloud.getContext('2d'); for (const [x, y, r] of [[44, 70, 40], [74, 58, 44], [92, 74, 34]]) { const m = q.createRadialGradient(x, y, 0, x, y, r); m.addColorStop(0, 'rgba(70,84,60,.5)'); m.addColorStop(1, 'rgba(70,84,60,0)'); q.fillStyle = m; q.fillRect(0, 0, 128, 128); }
@@ -506,6 +516,14 @@ function draw(o) {
   const moving = lead && lead.alive !== false && !lead.done; if (moving) { const p = [mix(lead, 'x', f), mix(lead, 'y', f)], q = trail[trail.length - 1]; if (q && Math.hypot(q[0] - p[0], q[1] - p[1]) > 60) trail = []; if (!q || Math.hypot(q[0] - p[0], q[1] - p[1]) > 3) trail.push(p); if (trail.length > 26) trail.shift(); } else trail = [];
   if (trail.length > 2 && !calm) { ground(g, cam, dpr); g.lineCap = 'round'; for (let i = 1; i < trail.length; i++) { g.strokeStyle = rgba(C.dark ? '#ffdcae' : ACCENT, i / trail.length * .3); g.lineWidth = 2 + i / trail.length * 7; g.beginPath(); g.moveTo(...trail[i - 1]); g.lineTo(...trail[i]); g.stroke(); } flat(g, dpr); }
   if (o.rays && moving && lead.rays) { const x = mix(lead, 'x', f), y = mix(lead, 'y', f), a = turn(lead, f), col = C.dark ? '#ffe9c4' : INK; ground(g, cam, dpr); g.lineCap = 'round'; g.lineWidth = 1.3 / z; for (let i = 0; i < o.rays; i++) { const u = x + Math.cos(a + LD.RAYS[i]) * lead.rays[i], v = y + Math.sin(a + LD.RAYS[i]) * lead.rays[i]; g.strokeStyle = rgba(col, .26); g.beginPath(); g.moveTo(x, y); g.lineTo(u, v); g.stroke(); g.fillStyle = rgba(ACCENT, .85); g.beginPath(); g.arc(u, v, 2.6 / z, 0, TAU); g.fill(); } flat(g, dpr); }
+  // What the AI is learning: scorch marks where cars crashed, a line as far as it ever got, and the hardest spot.
+  const T = o.learn; hotAt = null; if (T) {
+    ground(g, cam, dpr); g.lineCap = 'round'; for (const c of T.marks) { const age = T.run - c.g; if (age > 7) continue; g.strokeStyle = rgba(C.dark ? '#ffd9b0' : INK, .34 * (1 - age / 8)); g.lineWidth = 2; g.beginPath(); g.moveTo(c.x - 4, c.y - 4); g.lineTo(c.x + 4, c.y + 4); g.moveTo(c.x + 4, c.y - 4); g.lineTo(c.x - 4, c.y + 4); g.stroke(); }
+    if (T.far > 12) { const i = (t.start + T.far) % t.N, a = at(t, i, -t.half), b = at(t, i, t.half); g.setLineDash([5, 6]); g.strokeStyle = PAPER; g.lineWidth = 4.5; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.strokeStyle = ACCENT; g.lineWidth = 2.4; g.stroke(); g.setLineDash([]); }
+    if (T.hot) { const k = calm ? .5 : sec * .8 % 1; g.strokeStyle = rgba(ACCENT, T.busy ? .8 : 1 - k); g.lineWidth = 3; g.beginPath(); g.arc(T.hot.x, T.hot.y, T.busy ? 24 : 14 + k * 18, 0, TAU); g.stroke(); hotAt = [X(T.hot.x, T.hot.y, cam), Y(T.hot.x, T.hot.y, 0, cam)]; }
+    flat(g, dpr); if (T.far > 12) { const i = (t.start + T.far) % t.N, p = at(t, i, t.half + 7), u = X(...p, cam), v = Y(...p, 0, cam), top = v - 24 * Math.max(z, .8); rod(g, [u, v], [u, top], 2, C.dark ? '#d9d2c4' : '#7d6f60'); g.fillStyle = ACCENT; g.beginPath(); g.moveTo(u, top); g.lineTo(u + 13, top + 4.5); g.lineTo(u, top + 9); g.fill(); }
+  }
+  for (const k of t.rocks) { const v = Y(k.x, k.y, 0, cam), u = X(k.x, k.y, cam); if (u > -40 && v > -40 && u < vw + 40 && v < vh + 40) list.push([v, 0, () => { const s = blockOf(S, k); g.drawImage(s, u - s.r, v - s.r * 1.2, s.r * 2, s.r * 2); }]); }
   const near = new Uint8Array(t.N), skin = MODELS[o.skin] ? o.skin : 'hatch'; let leader = null;
   for (const e of o.cars) { const c = e.car, a0 = turn(c, f), x = mix(c, 'x', f) - Math.sin(a0) * (e.side || 0), y = mix(c, 'y', f) + Math.cos(a0) * (e.side || 0), u = X(x, y, cam), v = Y(x, y, 0, cam); if (e.kind !== 'ghost' && c.v > 20) for (let k = -4; k <= 4; k++) near[(c.i + k + t.N) % t.N] = 1; const m = { e, u, v, x, y, a: turn(c, f) }; if (e.kind === 'lead' || c === lead) leader = m; if (u > -50 && v > -50 && u < vw + 50 && v < vh + 50) list.push([v + (m === leader ? 10 * S.carZ : e.kind === 'ghost' ? -2 : 0), 1, m]); }
   if (C.dark ) { // headlights: the leader and a few more, spread out, so that a bunch of cars does not turn white
@@ -518,8 +536,9 @@ function draw(o) {
       hop = e > .12 ? Math.abs(Math.sin(sec * 7.5 + m.ph)) * 5.5 * e * Math.max(z, .6) : 0; g.drawImage(folk[m.c][hop > 1.6 ? 1 : 0], m.x0 - sx - fw / 2, v - fh * .9 - hop, fw, fh); }
   }
   life(o, sec, false); if ((o.frenzy || o.thrill > .8) && !calm && shown && Math.random() < dt * (o.frenzy ? 22 : 9)) { const p = S.fans[Math.random() * shown | 0]; confetti(p.x, p.y, 4); }
-  sparks(dt); if (leader && moving && !o.race) { const y = leader.v - 21 * S.carZ - (calm ? 0 : Math.sin(sec * 3.4) * 1.8), x = leader.u; g.lineJoin = 'round'; g.beginPath(); g.moveTo(x - 4.5, y - 6.5); g.lineTo(x + 4.5, y - 6.5); g.lineTo(x, y); g.closePath(); g.strokeStyle = PAPER; g.lineWidth = 5; g.stroke(); g.strokeStyle = g.fillStyle = ACCENT; g.lineWidth = 2; g.stroke(); g.fill(); }
-  if (o.race) for (const [, k, m] of list) if (k === 1) { const you = m.e.kind === 'lead'; chip(g, m.u, m.v - 22 * S.carZ, you ? 'You' : m.e.kind, 11, you ? ACCENT : 'rgba(247,245,241,.92)', you ? PAPER : INK); }
+  mortar = []; for (const [v, k, m] of list) if (k === 1 && m.e.kind !== 'ghost') { mortar.push([m.u, m.v, m.e.car]); if (m.e.car.pet) { const u = m.u, w = m.v - 17 * S.carZ, s = Math.max(1, S.carZ); g.fillStyle = PAPER; g.beginPath(); g.arc(u, w, 10 * s, 0, TAU); g.fill(); g.fillStyle = '#437186'; poly(g, [[u - 7 * s, w - 1.5 * s], [u, w - 5 * s], [u + 7 * s, w - 1.5 * s], [u, w + 2 * s]], '#437186'); g.fillRect(u - 3.6 * s, w + .6 * s, 7.2 * s, 3.6 * s); } }
+  sparks(dt); if (leader && !leader.e.car.pet && moving && !o.race) { const y = leader.v - 21 * S.carZ - (calm ? 0 : Math.sin(sec * 3.4) * 1.8), x = leader.u; g.lineJoin = 'round'; g.beginPath(); g.moveTo(x - 4.5, y - 6.5); g.lineTo(x + 4.5, y - 6.5); g.lineTo(x, y); g.closePath(); g.strokeStyle = PAPER; g.lineWidth = 5; g.stroke(); g.strokeStyle = g.fillStyle = ACCENT; g.lineWidth = 2; g.stroke(); g.fill(); }
+  if (o.race) for (const [, k, m] of list) if (k === 1) { const you = m.e.kind === 'lead'; chip(g, m.u, m.v - 22 * S.carZ, m.e.label || (you ? 'You' : m.e.kind), 11, you ? ACCENT : 'rgba(247,245,241,.92)', you ? PAPER : INK); }
   plots.forEach((p, j) => { if (p.state === 'built' && (o.sel >= 0 || api.hover === j)) { const a = anchor(j); if (a) chip(g, a.x, a.y + (OVER[p.kind] ? 14 + 14 * z : 12 + 22 * z), String(p.l), 12, o.sel === j ? ACCENT : PAPER, o.sel === j ? PAPER : INK); } });
   pops = pops.filter(p => (p.t += dt) < p.T); for (const p of pops) { const k = p.t / p.T, y = Y(p.x, p.y, 20, cam) - (calm ? 14 : (1 - Math.pow(1 - k, 3)) * 34); g.globalAlpha = Math.min(1, k * 9, (1 - k) * 3.2); if (p.big) chip(g, X(p.x, p.y, cam), y, p.text, 15, ACCENT, '#fffaf2'); else chip(g, X(p.x, p.y, cam), y, p.text, 12, 'rgba(247,245,241,.9)', INK); } g.globalAlpha = 1;
   if (veil > 0) { veil -= dt / .5; g.globalAlpha = clamp(veil, 0, 1); g.fillStyle = C.ground; g.fillRect(0, 0, vw, vh); g.globalAlpha = 1; }
@@ -547,6 +566,8 @@ const api = {
   fireworks(n = 6) { // rockets over random places on the road
     if (!S || calm) return; const t = S.t; for (let i = 0; i < n; i++) setTimeout(() => { if (!S || S.t !== t) return; const j = Math.random() * t.N | 0, h = 40 + Math.random() * 60, col = [['#e6bd66', '#fffaf0'], ['#d98a6a', '#f6d9c4'], ['#7fb0ae', '#e2f3ee'], ['#b392b8', '#f1e2f5']][i % 4]; spray(26, t.px[j], t.py[j], i % 2 ? 'star' : 'bit', col, { v: 62, up: 46, g: 62, t: 1.4, s: 6, h }); }, i * 210 + Math.random() * 90); },
   at: j => anchor(j) || { x: 0, y: 0 }, screen: (x, y) => ({ x: X(x, y, cam), y: Y(x, y, 0, cam) }),
+  car(px, py) { let best = null, d = 30; for (const [u, v, c] of mortar) { const k = Math.hypot(u - px, v - 4 - py); if (k < d) { d = k; best = c; } } return best; }, // the car under a finger
+  hot: (px, py) => !!hotAt && Math.hypot(hotAt[0] - px, hotAt[1] - py) < 30,
   hit(px, py) { let best = -1, near = 1e9; plots.forEach((p, j) => { if (p.state === 'hidden') return; const a = anchor(j); if (!a) return; const d = Math.hypot(a.x - px, a.y - py); if (d < Math.max(24, 32 * cam.z) && d < near) { near = d; best = j; } }); return best; },
   tint: w => { const p = LAND[w] || LAND[0]; return { ground: p.ground, ink: p.ink, dark: !!p.dark }; },
   preview(el, world, seed = 1) {
