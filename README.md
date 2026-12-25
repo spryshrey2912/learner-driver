@@ -9,4 +9,4 @@ Play it at https://spryshrey2912.github.io/learner-driver/
 - Tests: `node src/engine.test.js`, and `node src/browser.test.js` for the packed page (needs Playwright; add a name such as `race` to run one).
 - `node src/bot.js 1 60` plays an hour in fast motion, to check the pace after a change in prices.
 
-The built-in font is Archivo, under the SIL Open Font License 1.1.
+The built-in font is Archivo, under the SIL Open Font License 1.1. The 3D world is drawn with three.js, under the MIT License.

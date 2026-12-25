@@ -1,6 +1,6 @@
 // Packs the game into ../index.html, the hosted game: one page with no outside requests. Usage: npm install, then node build.js
 const fs = require('fs'), at = f => __dirname + '/' + f, read = f => fs.readFileSync(at(f), 'utf8');
-const font = `/* Archivo, SIL Open Font License 1.1 */@font-face{font-family:Archivo;font-weight:400 900;font-stretch:75% 125%;font-display:swap;src:url(data:font/woff2;base64,${fs.readFileSync(at('archivo-latin.woff2'), 'base64')}) format("woff2")}\n`;
+const font = `/* This page contains three.js.\n${fs.readFileSync(at('../node_modules/three/LICENSE'), 'utf8')}*/\n/* Archivo, SIL Open Font License 1.1 */@font-face{font-family:Archivo;font-weight:400 900;font-stretch:75% 125%;font-display:swap;src:url(data:font/woff2;base64,${fs.readFileSync(at('archivo-latin.woff2'), 'base64')}) format("woff2")}\n`;
 const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23c0623d'/%3E%3Cpath d='M6 20v-4l3-6h11l5 5 2 1v4z' fill='%23f9f7f3'/%3E%3Ccircle cx='11' cy='21' r='3' fill='%233f3c38'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%233f3c38'/%3E%3C/svg%3E";
 const swap = (s, find, put) => { if (s.split(find).length !== 2) throw Error('index.html changed, expected once: ' + find); return s.replace(find, () => put); };
 let h = read('index.html');
