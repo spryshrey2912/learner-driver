@@ -5,7 +5,7 @@ A browser game where you never touch the wheel. A small neural network learns to
 Play it at https://spryshrey2912.github.io/learner-driver/
 
 - `index.html` is the finished game in one file. Open it in a browser to play.
-- `src/` holds the source. After a change, run `node src/build.js` to rebuild `index.html`.
+- `src/` holds the source. Run `npm install` once; it fetches three.js and esbuild. After a change, run `node src/build.js` to rebuild `index.html`.
 - Tests: `node src/engine.test.js`, and `node src/browser.test.js` for the packed page (needs Playwright; add a name such as `race` to run one).
 - `node src/bot.js 1 60` plays an hour in fast motion, to check the pace after a change in prices.
 

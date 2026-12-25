@@ -1,4 +1,4 @@
-// Screens, input and the main loop. The simulation is in engine.js, the drawing of the track in scene.js.
+// Screens, input and the main loop. The simulation is in engine.js, the drawing of the track in world/.
 'use strict';
 const L = LD, $ = id => document.getElementById(id), fmt = L.short, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';'), many = (n, w) => `${fmt(n)} ${w}${n === 1 ? '' : 's'}`;
@@ -369,7 +369,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && sel >= 0) { closePlot(); return; } if (page || /INPUT|TEXTAREA/.test(e.target.tagName)) return; const n = +e.key;
   if (n >= 1 && n <= 6 && !docks[n - 1].hidden) { if (game.buy(docks[n - 1].dataset.k, bulk)) Sound.play('buy', S.lv[docks[n - 1].dataset.k] % 12); else Sound.play('no'); ui(); } else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && S.seen.cheer) { e.preventDefault(); const r = $('cheer').getBoundingClientRect(); cheer(r.left + 49, r.top); } else if (/^r$/i.test(e.key) && S.seen.tree) open('tree'); else if (/^m$/i.test(e.key) && S.seen.map) open('map');
 });
-$('start').onclick = () => { live = true; $('hello').hidden = true; document.body.classList.remove('fresh'); Sound.play('go'); save(); ui(); };
+$('start').onclick = () => { $('hello').hidden = true; Sound.play('go'); Scene.intro(() => { live = true; document.body.classList.remove('fresh'); save(); ui(); }); }; // the road unrolls and the cars drop on it, then the first run starts
 if (loaded.newer) halt('This game was played in a newer version', 'Reload the page to get it. Nothing has been changed.');
 else {
   Sound.set({ on: pref.sound, vol: pref.vol / 100 }); if (live) document.body.classList.remove('fresh'); else if (S.moved) { live = true; document.body.classList.remove('fresh'); } else $('hello').hidden = false;
