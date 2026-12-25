@@ -5,8 +5,9 @@ import { World, MAT, NIGHT, UNI, LINE, mat, smooth, lerp } from './world.js';
 import { Actors } from './actors.js';
 import { LOOKS } from './looks.js';
 import { car as carModel } from './models-cars.js';
+import { opening, TIMES } from './opening.js';
 
-const { PI, min, max, abs, hypot, round, exp, sin, cos } = Math, clamp = (x, a, b) => min(b, max(a, x)), L = () => globalThis.LD, V = new THREE.Vector3();
+const { PI, min, max, abs, floor, hypot, round, exp, sin, cos } = Math, clamp = (x, a, b) => min(b, max(a, x)), L = () => globalThis.LD, V = new THREE.Vector3();
 const RIVAL = { Mabel: '#9A7FB8', Otto: '#4F8F96', Priya: '#6F9A58' }, GOLD = '#F0B52E', PARTY = ['#D98A6A', '#E6BD66', '#7FB0AE', '#F6EFE0', '#B392B8'];
 const cv = document.createElement('canvas'), tags = document.createElement('div'), phone = min(screen.width, screen.height) < 600; cv.id = 'cv'; cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'The road seen from above, with every car on it'); cv.style.cssText = 'display:block;width:100%;height:100%;touch-action:none'; tags.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none';
 const wrap = f => { try { return f(); } catch (e) { console.warn(e); return null; } };
@@ -43,7 +44,9 @@ const mix = (c, k, f) => c['o' + k] === undefined ? c[k] : c['o' + k] + (c[k] - 
 const tierOf = l => l >= 50 ? 3 : l >= 25 ? 2 : l >= 10 ? 1 : 0;
 
 // ---------- Drawing ----------
+let filming = false;
 function draw(o) {
+  if (filming) return;
   const W = cv.clientWidth, H = cv.clientHeight, dt = min(o.dt || 0, .1); if (!W || !H) return; if (cv.parentNode && tags.parentNode !== cv.parentNode) cv.after(tags); now = o.now / 1000; calm = !!o.calm; plots = o.plots; padNow = o.pad; if (!R) { w = W; h = H; flat(o); labels(o, dt); return; }
   quality(o.dt || 0); const q = STEPS[step], d = min(window.devicePixelRatio || 1, q.dpr); if (W !== w || H !== h || d !== ratio) { w = W; h = H; ratio = d; R.setPixelRatio(d); R.setSize(w, h, false); camera.aspect = w / h; cut = true; }
   const story = shot && shot.kind === 'replay' ? shot : null, b = story ? story.board : board(o), look = b.look; if (story && world !== b) show(b, o, false); if (!story && !o.race) { if (b.build(o.plots.map(p => ({ kind: p.kind, state: p.state, tier: tierOf(p.l) })), calm || b.fresh === undefined)) R.shadowMap.needsUpdate = true; b.fresh = false; }
@@ -158,6 +161,14 @@ const api = {
   lines(on) { showLines = !!on; },
   color(k) { const f = k > .995 ? '' : `saturate(${k.toFixed(2)})`; if (cv.style.filter !== f) cv.style.filter = f; }, // an empty street looks a little pale
   memory() { const m = world && world.drives ? world.drives.filter(d => d.whole).length : 0; return { kept: m, total: world ? world.total || 0 : 0 }; },
+  // The title film, before the game draws anything or on top of it. from: seconds already passed, or less than 0 to wait on the still picture. `go` starts it
+  opening({ from = 0, line, onEnd }) {
+    if (!R || calm || matchMedia('(prefers-reduced-motion: reduce)').matches) return null; const board = world && world.group; if (board) board.visible = false; tags.style.display = 'none'; const extras = [pads, shuts, halos, hot, far, acts.beams, acts.tips, acts.ghosts].map(m => [m, m.visible]); for (const [m] of extras) m.visible = false;
+    let film = opening({ R, scene, camera, sun, fill, acts, cv }), t = from, last = 0, over = false, said = null; filming = true; const d = min(window.devicePixelRatio || 1, STEPS[step].dpr);
+    const end = () => { if (over) return; over = true; filming = false; film.end(); for (const [m, v] of extras) m.visible = v; if (board) board.visible = true; tags.style.display = ''; w = h = 0; shade = -1; if (world) light(world.look, world); cut = true; if (onEnd) onEnd(); };
+    const tick = ms => { if (over) return; requestAnimationFrame(tick); const W = cv.clientWidth, H = cv.clientHeight, dt = last ? min(.25, (ms - last) / 1000) : 0; last = ms; if (!W || !H) return; if (cv.width !== floor(W * d) || cv.height !== floor(H * d)) { R.setPixelRatio(d); R.setSize(W, H, false); } if (t >= 0) t += dt; const text = t < 0 ? '' : film.line(t); if (line && text !== said) line(said = text); try { film.draw(t, ms / 1000, dt, W, H); } catch (e) { console.error(e); end(); return; } if (t >= TIMES.end) end(); };
+    requestAnimationFrame(tick); return { go() { t = 0; }, skip: end, get t() { return t; }, set t(v) { t = v; } };
+  },
   intro(onEnd) { if (!R || calm) { if (onEnd) onEnd(); return false; } share = 0; cut = true; shot = { kind: 'intro', t: 0, T: 3.4, onEnd }; return true; },
   replay({ title = 'How it learned', onEnd } = {}) { // every remembered drive of this road starts again, together
     const s = world && world.drives && world.story(); if (!R || !s || s.list.length < 2) { if (onEnd) onEnd(); return false; } const all = world.total, T = calm ? 3 : 7; const n = s.list.length; say(title, `${n} real drives${all > 512 ? ` of ${all.toLocaleString('en')}` : ''}, ${s.runs[0] === s.runs[1] ? `run ${s.runs[0] + 1}` : `runs ${s.runs[0] + 1} to ${s.runs[1] + 1}`}`);

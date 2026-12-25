@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>Learner Driver</title>
-<meta name="description" content="An incremental racing game where you never touch the wheel. Teach tiny cars to drive with a real neural network, build stops beside the road, teach them rain, ice and traffic, and take them from a quiet meadow to the Moon.">
+<title>Crashborn</title>
+<meta name="description" content="Crashborn is an incremental racing game where you never touch the wheel. Teach tiny cars to drive with a real neural network, build stops beside the road, teach them rain, ice and traffic, and take them from a quiet meadow to the Moon.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#d5dcc0">
+<meta property="og:title" content="Crashborn"><meta property="og:description" content="They crash. They learn. Teach a swarm of tiny cars to drive with a real neural network."><meta property="og:type" content="website"><meta property="og:image" content="https://spryshrey2912.github.io/learner-driver/cover.jpg"><meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="style.css">
 </head><body class="fresh">
 <main id="stage" aria-label="The road"></main>
@@ -17,7 +18,8 @@
   <button class="rb" data-open="tree" hidden><i data-icon="tree"></i><span>Tree</span></button>
   <button class="rb" data-open="menu" hidden><i data-icon="menu"></i><span>Menu</span></button>
 </nav>
-<section id="hello" hidden><h1>Learner Driver</h1><p>These little cars have no driver.<br>Teach them, and build a world around them.</p><button class="go" id="start">Start the engines</button></section>
+<section id="hello" hidden><h1>Crash<em>born</em></h1><p>These little cars have no driver.<br>Teach them, and build a world around them.</p><button class="go" id="start">Start the engines</button><button id="mute">Sound is on</button></section>
+<div id="reel" hidden><p id="line" role="status"></p><button id="skipfilm">Skip</button></div>
 <div id="coach" hidden role="status"></div>
 <div id="plot" hidden role="dialog" aria-label="Plot"></div>
 <div id="carcard" hidden role="dialog" aria-label="Inside this car"></div>

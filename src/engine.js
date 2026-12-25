@@ -1,4 +1,4 @@
-// Simulation for Learner Driver: tracks, car physics, neural net, evolution, races, economy.
+// Simulation for Crashborn: tracks, car physics, neural net, evolution, races, economy.
 // No DOM here, so it also runs in Node (see engine.test.js).
 (function (root) {
 'use strict';
