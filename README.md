@@ -5,10 +5,10 @@ A browser game where you never touch the wheel. A small neural network learns to
 Play it at https://spryshrey2912.github.io/learner-driver/
 
 - `index.html` is the finished game in one file. Open it in a browser to play.
-- `src/` holds the source. Run `npm install` once; it fetches three.js and esbuild. After a change, run `node src/build.js` to rebuild `index.html`.
+- `src/` holds the source. Run `npm install` once; it fetches three.js, esbuild and the Phosphor icons. After a change, run `node src/build.js` to rebuild `index.html`.
 - The title film is in `src/world/opening.js` and its score in `src/sound.js`; both follow the same times. All sound is made in code.
 - `vercel.json` lets Vercel serve the repository as it is, with no build.
 - Tests: `node src/engine.test.js`, and `node src/browser.test.js` for the packed page (needs Playwright; add a name such as `race` to run one).
 - `node src/bot.js 1 60` plays an hour in fast motion, to check the pace after a change in prices.
 
-The built-in font is Archivo, under the SIL Open Font License 1.1. The 3D world is drawn with three.js, under the MIT License.
+The built-in font is Archivo, under the SIL Open Font License 1.1. The 3D world is drawn with three.js, under the MIT License. The icons are from the Phosphor set, under the MIT License; `src/build.js` packs only the ones named in the `PH` table of `src/ui.js`.
