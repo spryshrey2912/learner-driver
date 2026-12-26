@@ -1,6 +1,6 @@
 // Handmade miniature parts. Pure functions: each returns one merged BufferGeometry (position, normal, color, fix).
 // 1 unit = 2 m (10 engine units). +X is the driving direction, Y is up, the foot stands on y = 0.
-// fix = 1 keeps a vertex colour when the mesh is tinted by instanceColor (windows, tyres, faces). fix = 2 also lights up at dusk (lamps, windows).
+// fix = 1 keeps a vertex colour when the mesh is tinted by instanceColor (windows, tyres, faces). fix = 2 also lights up at dusk (lamps, windows), fix = 3 (glow: 2) in its own colour (crystals).
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -32,7 +32,7 @@ export class Kit {
     const g = geo.index ? geo.toNonIndexed() : geo.clone(), s = o.s ?? 1; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
     g.computeBoundingBox(); const y0 = g.boundingBox.min.y, y1 = g.boundingBox.max.y, n = g.attributes.position.count, c = new Float32Array(n * 3), a = col.set(color).clone(), b = o.to ? new THREE.Color(o.to) : a;
     for (let i = 0; i < n; i++) { col.copy(a); if (o.to) col.lerp(b, smooth(y0, y1, g.attributes.position.getY(i))); col.toArray(c, i * 3); }
-    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('fix', new THREE.BufferAttribute(new Float32Array(n).fill(o.glow ? 2 : o.fix ? 1 : 0), 1));
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('fix', new THREE.BufferAttribute(new Float32Array(n).fill(o.glow === 2 ? 3 : o.glow ? 2 : o.fix ? 1 : 0), 1));
     eu.set(...(o.r || [0, 0, 0])); g.applyMatrix4(m4.compose(new THREE.Vector3(...at), q4.setFromEuler(eu), Array.isArray(s) ? new THREE.Vector3(...s) : new THREE.Vector3(s, s, s))); this.parts.push(g); return this;
   }
   // Merge, and darken towards the foot and on faces that look down: ambient occlusion for free.

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import * as M from './models.js';
 import { mat, MAT, UNI, lerp, smooth } from './world.js';
 import { car, mover } from './models-cars.js';
+import { FLEET, Trails, stars, SPARKS } from './fleet.js';
 
 const { PI, cos, sin, min, max, abs, floor } = Math, CARS = 96, BITS = 220, GHOSTS = 512;
 const A = new THREE.Matrix4(), B = new THREE.Matrix4(), C = new THREE.Color(), V = new THREE.Vector3(), U = new THREE.Vector3(), Q = new THREE.Quaternion(), E = new THREE.Euler();
@@ -23,25 +24,26 @@ export class Actors {
     this.ghosts = add(live(M.ghostCar(), new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: .85 }), GHOSTS)); this.ghosts.material.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vColor.rgb * emissive.b * 1.1;'); }; // each ghost glows in its own colour
     const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * 18), 3)); bg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9 * 24), 4));
     this.beams = add(new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }))); this.beams.frustumCulled = false; this.beams.visible = false; this.beams.renderOrder = 3; this.tips = add(live(M.ball(.2, 1), new THREE.MeshBasicMaterial({ color: '#FFF' }), 9));
+    this.trails = new Trails(); this.stars = stars(); add(this.trails.mesh); add(this.stars);
   }
   set(id) { // body and wheels of one kind of car
-    let s = this.sets.get(id); if (s) return s; const c = id.startsWith('mover') ? mover(+id.slice(5)) : car(id); s = { body: live(c.body, MAT, CARS, 1), wheel: live(c.wheel || c.body, MAT, CARS * c.wheels.length, 1), at: c.wheels, n: 0 };
-    for (let i = 0; i < CARS; i++) s.body.setColorAt(i, C.set('#FFF')); this.group.add(s.body, s.wheel); this.sets.set(id, s); return s;
+    let s = this.sets.get(id); if (s) return s; const c = id.startsWith('mover') ? mover(+id.slice(5)) : car(id); s = { body: live(c.body, FLEET, CARS, 1), wheel: live(c.wheel || c.body, MAT, CARS * c.wheels.length, 1), at: c.wheels, n: 0 };
+    for (let i = 0; i < CARS; i++) s.body.setColorAt(i, C.set('#FFF')); s.matter = new THREE.InstancedBufferAttribute(new Float32Array(CARS * 3), 3); s.matter.setUsage(THREE.DynamicDrawUsage); c.body.setAttribute('matter', s.matter); this.group.add(s.body, s.wheel); this.sets.set(id, s); return s;
   }
-  // list: [{ x, y, a, steer, dead: seconds since the end or 0, crash, color, skin, size, lift, pet, lead }] in engine units
-  cars(b, list, light) {
+  // list: [{ x, y, a, steer, dead: seconds since the end or 0, crash, color, skin, size, lift, pet, lead, matter, was, turn }] in engine units. warp: 0..1 stretches everything along its way
+  cars(b, list, light, warp = 0) {
     for (const s of this.sets.values()) s.n = 0; const lit = []; let n = 0, f = 0, l = 0, r = 0; this.arrow.visible = false;
     for (const v of list) {
       const s = this.set(v.skin), x = b.X(v.x), z = b.Z(v.y), k = v.dead ? max(0, 1 - max(0, v.dead - .5) / .4) : 1; if (!k || n >= CARS) continue;
       const size = v.size * k, hop = v.dead && v.crash ? sin(min(1, v.dead / .45) * PI) * 1.5 : 0, y = b.roadY + hop + (v.lift || 0), st = v.dead ? 0 : max(-1, min(1, v.steer || 0));
-      B.compose(V.set(x, y, z), Q.setFromEuler(E.set(st * .09, -v.a, v.dead && v.crash ? min(1, v.dead / .45) * .5 : v.tilt || 0, 'YXZ')), U.set(size, size, size)); s.body.setMatrixAt(s.n, B); s.body.setColorAt(s.n, C.set(v.color));
+      B.compose(V.set(x, y, z), Q.setFromEuler(E.set(st * .09, -v.a, v.dead && v.crash ? min(1, v.dead / .45) * .5 : v.tilt || 0, 'YXZ')), U.set(size * (1 + (v.moves === false || v.dead ? 0 : warp * .28)), size, size)); s.body.setMatrixAt(s.n, B); s.body.setColorAt(s.n, C.set(v.color)); s.matter.setXYZ(s.n, v.was ?? (v.matter || 0), v.matter || 0, v.turn ?? 1); v.X = x; v.Y = y; v.Z = z;
       s.at.forEach((w, i) => { A.compose(V.set(...w), Q.setFromEuler(E.set(0, w[0] > .2 ? -st * .5 : 0, 0)), U.set(1, 1, 1)); s.wheel.setMatrixAt(s.n * s.at.length + i, A.premultiply(B)); }); s.n++;
       if (v.brake && !v.dead) this.stops.setMatrixAt(r++, A.compose(V.set(x, b.roadY + .06, z), Q.setFromEuler(E.set(0, -v.a, 0)), U.set(size, 1, size)));
       if (v.pet && f < 12) this.flags.setMatrixAt(f++, B); if (v.lead && !v.dead) { this.arrow.visible = true; this.arrow.position.set(x, y + 3.1 * size, z); this.arrow.scale.setScalar(size); }
       if (light && !v.dead && l < 32 && !lit.some(p => abs(p[0] - x) + abs(p[1] - z) < 4) && lit.push([x, z])) this.lamps.setMatrixAt(l++, A.compose(V.set(x, b.roadY + .05, z), Q.setFromEuler(E.set(0, -v.a, 0)), U.set(size, 1, size)));
       this.shades.setMatrixAt(n++, A.compose(V.set(x + .1, b.roadY + .02, z), Q.setFromEuler(E.set(0, -v.a, 0)), U.set(size, 1, size)));
     }
-    for (const s of this.sets.values()) { s.body.count = s.n; s.wheel.count = s.n * s.at.length; s.body.visible = s.wheel.visible = s.n > 0; s.body.instanceMatrix.needsUpdate = s.wheel.instanceMatrix.needsUpdate = s.body.instanceColor.needsUpdate = true; }
+    for (const s of this.sets.values()) { s.body.count = s.n; s.wheel.count = s.n * s.at.length; s.body.visible = s.wheel.visible = s.n > 0; s.body.instanceMatrix.needsUpdate = s.wheel.instanceMatrix.needsUpdate = s.body.instanceColor.needsUpdate = s.matter.needsUpdate = true; }
     for (const [m, k] of [[this.shades, n], [this.flags, f], [this.lamps, l], [this.stops, r]]) { m.count = k; m.visible = k > 0; m.instanceMatrix.needsUpdate = true; }
   }
   see(b, car, angles) { // the sensor beams of one car, each ending where it really hits
@@ -65,5 +67,6 @@ export class Actors {
     n = 0; this.bits = this.bits.filter(p => (p.t += dt) < p.T); for (const p of this.bits) { p.vy -= 13 * dt; p.vx *= 1 - dt; p.vz *= 1 - dt; p.x += p.vx * dt; p.y = max(.35, p.y + p.vy * dt); p.z += p.vz * dt; const s = min(1, (p.T - p.t) * 4); this.paper.setMatrixAt(n, A.compose(V.set(p.x, p.y, p.z), Q.setFromEuler(E.set(p.t * 7 + p.a, p.a, p.t * 9)), U.set(s, s, s))); this.paper.setColorAt(n++, C.set(p.c)); }
     this.paper.count = n; this.paper.visible = n > 0; this.paper.instanceMatrix.needsUpdate = true; if (this.paper.instanceColor) this.paper.instanceColor.needsUpdate = true;
   }
+  sparkle(b, v) { const [a, c] = SPARKS[v.matter]; this.spray(b.X(v.x), b.roadY + .9, b.Z(v.y), 5, [a, c, '#FFFFFF'], 2.4, 6); }
   clear() { this.bits = []; this.smoke = []; }
 }

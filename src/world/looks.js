@@ -1,4 +1,4 @@
-// The eight palettes. Same fields as the meadow of the prototype, plus: base (wooden stand), table (shadow on the table), rock and rockTop, dark (float in the dark, light text).
+// The nine palettes. Same fields as the meadow of the prototype, plus: base (wooden stand), table (shadow on the table), rock and rockTop, dark (float in the dark, light text).
 const shirts = ['#C8765A', '#E9DFCB', '#D9AE5F', '#8FA58A', '#B98D86', '#F4EDE0', '#A9977F', '#7E8A86'], paint = ['#E8DCC4', '#B7C4B1', '#D8BE8C', '#C9B3A6', '#A9B4B6', '#DAD3C6'];
 export const LOOKS = [
   { name: 'Meadow', ground: '#CBD6AE', ground2: '#DDDDB8', hill: '#B9C99C', road: '#EDE5D4', shoulder: '#D8CBB2', side: '#B7A78C', soil: ['#9C8263', '#C2A883', '#AD9272', '#D3BE9C'], leaf: '#7C9A74', top: '#A8BF90', rock: '#B9AF9F', rockTop: '#DAD2C2', sky: '#F0F0E6', dusk: '#3F4A66', accent: '#C8643F', blue: '#2F6F8F', glow: '#9AD4EE', base: '#A67C58', table: '#5E4C36', dark: false, shirts, paint },
@@ -16,4 +16,6 @@ export const LOOKS = [
     shirts: ['#FF8A4C', '#E6D9C8', '#D9A95C', '#8FA3A0', '#B06B5C', '#F0E4D4', '#A79AA6', '#C9B8A0'], paint: ['#E8DAC6', '#A9B7B4', '#DDB27E', '#C99C8C', '#9DAAB4', '#CFC6BC'] },
   { name: 'Moon', ground: '#C9C8CC', ground2: '#D6D5D7', hill: '#B7B6BE', road: '#9C9CA5', shoulder: '#B9B8C0', side: '#85858F', soil: ['#85858F', '#A3A2AC', '#74747F', '#B6B5BD'], leaf: '#AEB0BC', top: '#DADAE0', rock: '#9FA0AB', rockTop: '#D6D6DB', sky: '#1F222C', dusk: '#11131B', accent: '#7FB6E8', blue: '#8CC5E0', glow: '#BFE6F7', base: '#4A4552', table: '#0B0D14', dark: true,
     shirts: ['#7FB6E8', '#F1EFEA', '#E3BC6A', '#C98E7A', '#9FB8AE', '#FFFFFF', '#A9A3C2', '#D9D3C6'], paint: ['#EFE8DA', '#A9BFD0', '#DFC08C', '#CFA9A6', '#A9BFB6', '#D3D1DA'] },
+  { name: 'Galaxy', ground: '#3B3170', ground2: '#4C3C88', hill: '#573680', road: '#8D84CC', shoulder: '#6A5BA8', side: '#3A2E6B', soil: ['#33285F', '#4B3A86', '#2A214F', '#5B3F8E'], leaf: '#58C4E6', top: '#C4F3FF', rock: '#5A4E8C', rockTop: '#9C8FD0', sky: '#0D0A20', dusk: '#080617', accent: '#FF7AC2', blue: '#8CD8FF', glow: '#C9EEFF', base: '#2A214F', table: '#05040C', dark: true, kerb: '#EDEAFF', specks: ['#FFFFFF', '#9FDFFF', '#FFB3DE', '#C9B0FF'], sunPower: 2, fillPower: 2.2, sun: '#FFF0FA', fill: '#DDE0FF', bounce: '#8A78C8',
+    shirts: ['#FF7AC2', '#F3F0FF', '#7FD9F5', '#FFD27A', '#A98BFF', '#FFFFFF', '#8FE3C4', '#C9C2E8'], paint: ['#F3EFFF', '#A9D4F0', '#FFD08F', '#F0A8CC', '#A9E3CE', '#C9BCF5'] },
 ];
