@@ -127,7 +127,8 @@ function layout(seed, shape, half, hard = 0) {
   const hills = []; if (hard) for (let q = 0; q < 2 + hard; q++) { const w = 120 + r() * 110; hills.push({ x: x0 + r() * (x1 - x0), y: y0 + r() * (y1 - y0), w, h: w * (.12 + .04 * Math.min(6, hard)) * (.6 + .6 * r()) }); }
   t.land = (x, y) => { let z = 0; for (const h of hills) { const u = (x - h.x) / h.w, v = (y - h.y) / h.w, d = u * u + v * v; if (d < 6) z += h.h * Math.exp(-d * 1.4); } return z; };
   const z = t.z = new Float32Array(N), slope = t.slope = new Float32Array(N), crest = t.crest = new Float32Array(N), bank = t.bank = new Float32Array(N);
-  const rise = () => { let m = 0; for (let i = 0; i < N; i++) z[i] = up[i] + t.land(px[i], py[i]); for (let i = 0; i < N; i++) m = Math.max(m, Math.abs(z[(i + 1) % N] - z[i]) / STEP); return m; }; for (let q = 0; q < 6 && rise() > .5; q++) for (const h of hills) h.h *= .7; rise();
+  const tight = []; for (let q = 0; q < t.near2.length; q += 2) { const a = t.near2[q], b = t.near2[q + 1]; if ((px[a] - px[b]) ** 2 + (py[a] - py[b]) ** 2 < 3600) tight.push(a, b); } // a hill may not close the gap under a bridge
+  const rise = () => { let m = 0; for (let i = 0; i < N; i++) z[i] = up[i] + t.land(px[i], py[i]); for (let i = 0; i < N; i++) m = Math.max(m, Math.abs(z[(i + 1) % N] - z[i]) / STEP); for (let q = 0; q < tight.length; q += 2) if (Math.abs(z[tight[q]] - z[tight[q + 1]]) < 24) return 1; return m; }; for (let q = 0; q < 12 && rise() > .5; q++) for (const h of hills) h.h *= .7; rise();
   for (let i = 0; i < N; i++) { slope[i] = (z[(i + 2) % N] - z[(i + N - 2) % N]) / (4 * STEP); crest[i] = (z[(i + 3) % N] + z[(i + N - 3) % N] - 2 * z[i]) / (9 * STEP * STEP); }
   if (hard) for (let i = 0; i < N; i++) if (Math.abs(curv[i]) > .007 && Math.abs(curv[(i + N - 1) % N]) <= .007) { const on = r() < .35 + .06 * hard; for (let k = 0; on && k < N && Math.abs(curv[(i + k) % N]) > .007; k++) bank[(i + k) % N] = clamp(curv[(i + k) % N] * 15, -.32, .32); }
   for (let q = 0; q < 3; q++) { const o = bank.slice(); for (let i = 0; i < N; i++) bank[i] = (o[(i + N - 1) % N] + 2 * o[i] + o[(i + 1) % N]) / 4; }
@@ -471,16 +472,16 @@ const warpOf = s => Math.min(1, lv(s, 'warp') / LIGHT), bangNeed = s => LIGHT + 
 // ok: which road fits the lesson. The first seed that fits is everybody's road.
 const count = (t, k) => t.pieces.filter(p => p === k).length;
 const LICENCES = [
-  { id: 'first',  n: 'First drive',  shape: 'dunes',   hard: 0, d: 'An easy road. Stay on it for one lap.' },
-  { id: 'bends',  n: 'Bends',        shape: 'park',    hard: 0, d: 'Slow down before each bend, and speed up out of it.' },
-  { id: 'chic',   n: 'Chicanes',     shape: 'dunes',   hard: 1, d: 'Quick left and right turns, one after the other.', ok: t => count(t, 'chicane') === 2 && t.N < 360 },
-  { id: 'wet',    n: 'Wet roads',    shape: 'harbour', hard: 0, haz: { rain: 4 }, d: 'The road is slippery. Turn gently and brake early.' },
-  { id: 'bridge', n: 'Bridges',      shape: 'dunes',   hard: 3, d: 'The road climbs over itself. Climbing slows the car down.', ok: t => t.pieces[0] === 'bridge' && t.N < 430 && !t.over },
-  { id: 'spiral', n: 'Spirals',      shape: 'harbour', hard: 2, d: 'Hold the wheel all the way round while the road climbs.', ok: t => count(t, 'loop') > 1 && t.N < 430 },
-  { id: 'night',  n: 'Night traffic', shape: 'blocks', hard: 1, haz: { night: 5, traffic: 2 }, d: 'It is dark, and slow cars share the road.', ok: t => t.N < 400 },
-  { id: 'tower',  n: 'Tower',        shape: 'flake',   hard: 4, d: 'A spiral with two floors, then hills.', ok: t => count(t, 'tower') === 1 && t.N < 480 && !t.over },
-  { id: 'loop',   n: 'Upright loop', shape: 'snake',   hard: 4, d: 'Keep the gas down. A car that is too slow falls out of the loop.', ok: t => !!t.over && t.N < 480 },
-  { id: 'master', n: 'Master',       shape: 'orbit',   hard: 8, haz: { ice: 2, wind: 2 }, d: 'Everything at once, on a very long road.', ok: t => t.N > 560 && t.pieces.length > 4 },
+  { id: 'first',  own: 3, n: 'First drive',  shape: 'dunes',   hard: 0, d: 'An easy road. Stay on it for one lap.' },
+  { id: 'bends',  own: 10, n: 'Bends',        shape: 'park',    hard: 0, d: 'Slow down before each bend, and speed up out of it.' },
+  { id: 'chic',   own: 22, n: 'Chicanes',     shape: 'dunes',   hard: 1, d: 'Quick left and right turns, one after the other.', ok: t => count(t, 'chicane') === 2 && t.N < 360 },
+  { id: 'wet',    own: 35, n: 'Wet roads',    shape: 'harbour', hard: 0, haz: { rain: 4 }, d: 'The road is slippery. Turn gently and brake early.' },
+  { id: 'bridge', own: 50, n: 'Bridges',      shape: 'dunes',   hard: 3, d: 'The road climbs over itself. Climbing slows the car down.', ok: t => t.pieces[0] === 'bridge' && t.N < 430 && !t.over },
+  { id: 'spiral', own: 65, n: 'Spirals',      shape: 'harbour', hard: 2, d: 'Hold the wheel all the way round while the road climbs.', ok: t => count(t, 'loop') > 1 && t.N < 430 },
+  { id: 'night',  own: 80, n: 'Night traffic', shape: 'blocks', hard: 1, haz: { night: 5, traffic: 2 }, d: 'It is dark, and slow cars share the road.', ok: t => t.N < 400 },
+  { id: 'tower',  own: 95, n: 'Tower',        shape: 'flake',   hard: 4, d: 'A spiral with two floors, then hills.', ok: t => count(t, 'tower') === 1 && t.N < 480 && !t.over },
+  { id: 'loop',   own: 110, n: 'Upright loop', shape: 'snake',   hard: 4, d: 'Keep the gas down. A car that is too slow falls out of the loop.', ok: t => !!t.over && t.N < 480 },
+  { id: 'master', own: 125, n: 'Master',       shape: 'orbit',   hard: 8, haz: { ice: 2, wind: 2 }, d: 'Everything at once, on a very long road.', ok: t => t.N > 560 && t.pieces.length > 4 },
 ];
 const drills = {}, drillTrack = id => { if (drills[id]) return drills[id]; const l = LICENCES.find(l => l.id === id); let t = null; for (let k = 1; !t; k++) { const x = makeTrack(k * 101 + 7, l.shape, HALF, l.haz || {}, l.hard); if (!l.ok || l.ok(x) || k > 400) t = x; } return drills[id] = t; };
 // Learning from a demonstration: the network is shown what the driver felt and what the driver did, and is nudged towards doing the same (gradient descent, with Adam).
@@ -983,7 +984,7 @@ class Game {
   endRace() { this.race = null; this.mine = false; }
   // ---------- Lessons: somebody drives, the AI learns from it, and then it drives alone ----------
   nextLicence() { return LICENCES.find(l => !this.s.lic[l.id]) || null; }
-  canLearn(id) { return !this.race && !!this.vets.length && (!id || !!this.s.lic[id] || (this.nextLicence() || {}).id === id); }
+  canLearn(id) { const l = this.nextLicence(); return !this.race && !!this.vets.length && (!id || !!this.s.lic[id] || (!!l && l.id === id && nodes(this.s) >= l.own)); } // own: a licence waits until that many upgrades are yours
   // id: a licence, or null for the road outside. by: 'you', 'coach' (the instructor drives), or 'test' (nobody shows anything, the AI goes at once)
   startLesson(id, by = 'you') {
     const s = this.s; if (!this.canLearn(id) || (by === 'test' && !(this.ready = this.ready || {})[id])) return false; const t = id ? drillTrack(id) : this.track, e = { name: by === 'coach' ? 'Instructor' : 'You', you: true, spec: spec(s), car: id ? newCar(t, null) : this.car(null, t.start), crashes: 0, wait: 0 };
@@ -1048,7 +1049,7 @@ function guide(t, c, sp) { // follows the centre line and brakes for corners. It
   return [clamp(Math.atan2(Math.sin(want), Math.cos(want)) * 5, -1, 1), clamp((lim - c.v) / 10, -1, 1)];
 }
 function rival(t, c, sp) { const g = t.grip[c.i], [steer, gas] = guide(t, c, sp); drive(t, c, sp, steer, g * gas, sp.grip * g); }
-root.LD = { ROWS: UPS, FX, CURVE, reprice, prod, sum, less, roadLevel, LICENCES, licences, licStars, licPay, drillTrack, Study, sense, act, guide, newBrain, FULL, OVER, DT, STEP, W, H, RACE_LAPS, RAYS, MAXR, IN, MAXH, GENES, METRE, SAVE, PLOTS, HALF, MAXL, WORLDS, HAZ, STOPS, ALT_AT, PER_KIND, REACT, SKILLS, RANKS, COACH, TREE, NEWSTOP, CARS, RIVALS, TROPHIES, GOALS, REST, TRAITS, PLOT, PARTS, PART_IDS, STAGE, METALS, FLEET, LIGHT, Game, rng, clamp, makeTrack, mover, newCar, drive, driveAI, rival, newState, restore, short, kmh,
+root.LD = { ROWS: UPS, FX, CURVE, reprice, prod, sum, less, roadLevel, LICENCES, licences, licStars, licPay, drillTrack, Study, nodes, sense, act, guide, newBrain, FULL, OVER, DT, STEP, W, H, RACE_LAPS, RAYS, MAXR, IN, MAXH, GENES, METRE, SAVE, PLOTS, HALF, MAXL, WORLDS, HAZ, STOPS, ALT_AT, PER_KIND, REACT, SKILLS, RANKS, COACH, TREE, NEWSTOP, CARS, RIVALS, TROPHIES, GOALS, REST, TRAITS, PLOT, PARTS, PART_IDS, STAGE, METALS, FLEET, LIGHT, Game, rng, clamp, makeTrack, mover, newCar, drive, driveAI, rival, newState, restore, short, kmh,
   rankPay: r => RANK_PAY[r], lv, fork, seen, cost, effect, ticket, fans, carOf, worldOf, carCount, laps, spec, net, trackSpeed, parts, tier, works, power, smarts, shine, labPay, labIdeas, matter, partCost, partOpen, pace, warpOf, bangNeed, veterans, slots, onNow, eased, roadPay, allPay, plotPay, plotCost, thrillPay, frenzyPay, frenzyTime, cheerPay, dishes, pairsOf, rumour, rankOf, starTotal, starGain, awayTerms, coachPoints, cupNeed, cupPrize, cupTrack, rivalSpec, goalOf };
 root.LD.Game.L = root.LD; // so that Game.L.mover works too
 if (typeof module !== 'undefined') module.exports = root.LD;
