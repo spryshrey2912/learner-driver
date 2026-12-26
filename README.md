@@ -1,6 +1,6 @@
 # Crashborn
 
-A browser game where you never touch the wheel. A small neural network learns to drive, live, in front of you. You choose what the road throws at it (rain, narrows, traffic, ice, night, wind, jumps, rocks), what it practises and how you coach it. You build a street of stops that work together, grow one connected upgrade tree, win cups across eight worlds from a meadow to the Moon, and begin again with stars that last.
+A browser game where you never touch the wheel. A small neural network learns to drive, live, in front of you. You choose what the road throws at it (rain, narrows, traffic, ice, night, wind, jumps, rocks, black holes), what it practises and how you coach it. You build a street of stops that work together, fit its brain with parts in the AI lab, from copper to ruby to galaxies, grow one connected upgrade tree, win cups across nine worlds from a meadow to deep space, reach the speed of light, and begin again with stars that last.
 
 Play it at https://spryshrey2912.github.io/learner-driver/
 

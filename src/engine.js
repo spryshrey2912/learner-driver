@@ -356,7 +356,7 @@ node('G', 'c', 'bumper', 'Bumper', 'engine', 2e28, 1, 'Every car survives its fi
 node('G', 'c', 'roof', 'Roof', 'engine', 8e28, 1, 'Decide what goes on the roof.', has, [['Lamps', 'Cars see further at night.'], ['Wing', 'Up to 30% more grip at high speed.']]);
 node('G', 'c', 'paint', 'Gold paint', 'roof', 1.5e30, 1, '1 car in 25 is golden and pays ×5.', has);
 node('G', 'c', 'tow', 'Tow truck', 'bumper', 1.5e31, 1, 'Once a run, a wreck gets back on the road and drives on for half pay.', has);
-node('G', 'c', 'warp', 'Warp drive', 'tow', 1e40, Infinity, 'Your cars get three times as fast, and every lap pays three times as much. At level 15 they reach the speed of light.', l => pace(210, l)); grow('warp', 150);
+node('G', 'c', 'warp', 'Warp drive', 'tow', 1e40, Infinity, 'Your cars get three times as fast, and every lap pays three times as much. At level 15 they reach the speed of light.', (l, s) => pace(s ? spec(s).vmax : 210, l)); grow('warp', 150);
 node('P', 's', 'fame', 'Fame', null, 1, Infinity, 'All pay doubles, forever.', l => times(Math.pow(2, l))); grow('fame', 1.4);
 node('P', 's', 'mech', 'Mechanic', 'fame', 2, 1, 'Buys ticket price and crowd for you, with up to a fifth of your coins.', has);
 node('P', 's', 'mason', 'Builder', 'mech', 3, 1, 'Raises your plots for you, with up to a fifth of your coins.', has);
@@ -394,7 +394,7 @@ const matter = s => { let m = 0; for (let t = 1; t < STAGE.length; t++) if (PART
 const partCost = (s, id, n = 1) => { const l = s.parts[id] ? s.parts[id].l : 0; let c = 0; for (let k = 0; k < n; k++) c += Math.ceil(PARTS[id].c * Math.pow(GROW, l + k)); return c; };
 const partOpen = (s, id) => !!s.parts[id] || !PARTS[id].need || PARTS[id].need(s);
 const LIGHTSPEED = 1.0792528488e9; // km/h
-const pace = (v, l) => { const k = kmh(v) * Math.pow(3, l); return k < LIGHTSPEED ? short(k) + ' km/h' : short(+(k / LIGHTSPEED).toFixed(1)) + '× light speed'; }; // the speed a car shows with that many levels of warp drive
+const pace = (v, l) => { const k = kmh(v) * Math.pow(3, l); return k < LIGHTSPEED ? short(k) + ' km/h' : short(+(k / LIGHTSPEED).toFixed(1)) + ' times light speed'; }; // the speed a car shows with that many levels of warp drive
 const warpOf = s => Math.min(1, lv(s, 'warp') / LIGHT), bangNeed = s => LIGHT + 2 * s.bang; // a new universe asks for that many levels of warp drive
 
 // Seconds a crowd needs after a frenzy before cheers count fully again.
@@ -449,7 +449,7 @@ const plotCost = (s, i, n = 1) => { const l = s.plots[i] ? s.plots[i].l : 1; let
 const priceAt = (id, l) => { const u = TREE[id]; return l >= u.max ? Infinity : u.at ? u.at[l] : Math.ceil(u.c * Math.pow(u.k, l)); };
 const cost = (s, id, n = 1) => { let c = 0; for (let k = 0; k < n; k++) c += priceAt(id, lv(s, id) + k); return c; };
 const seen = (s, id) => !TREE[id].p || lv(s, TREE[id].p) > 0 || lv(s, id) > 0;
-const effect = (s, id, l = lv(s, id)) => TREE[id].fork && l ? TREE[id].fork[s.pick[id] || 0][0] : TREE[id].fx(l);
+const effect = (s, id, l = lv(s, id)) => TREE[id].fork && l ? TREE[id].fork[s.pick[id] || 0][0] : TREE[id].fx(l, s);
 const thrillPay = thrill => 1 + thrill * .5, frenzyPay = s => fork(s, 'mood') === 0 ? 5 : 3, frenzyTime = s => fork(s, 'mood') === 0 ? 5 : 8;
 const cheerPay = s => Math.max(1, .25 * lv(s, 'tickets')) + s.rate * .01;
 const dishes = s => { let n = 0; s.plots.forEach((p, i) => { if (p && p.k === 'dish') n += (p.alt === 0 ? .6 : .3) + (pairsOf(s).some(q => q.id === 7 && q.j === i) ? .6 : 0); }); return 1 + n; }; // how much faster ideas come
@@ -471,7 +471,7 @@ const cupTrack = (s, day) => {
 // ---------- Saves ----------
 const SAVE = 6;
 function newState(seed) {
-  return { v: SAVE, seed, coins: 5, earned: 0, run: 0, peak: 0, rate: 0, calm: 0, ideas: 0, allIdeas: 0, star: 0, starGot: 0, tree: {}, pick: {}, off: {}, parts: {}, used: { rays: 3, hidden: 4, sense: false, jump: false }, bend: false, bang: 0, plots: Array(PLOTS).fill(null), found: [], haz: {}, ease: 0, world: 0, top: 0, lost: 0, cupAt: 0, play: 0,
+  return { v: SAVE, seed, coins: 5, earned: 0, run: 0, peak: 0, rate: 0, calm: 0, ideas: 0, allIdeas: 0, star: 0, starGot: 0, tree: {}, pick: {}, off: {}, parts: {}, used: { rays: 3, hidden: 4, sense: false, jump: false }, most: { rays: 3, hidden: 4, sense: false, jump: false }, bend: false, bang: 0, plots: Array(PLOTS).fill(null), found: [], haz: {}, ease: 0, world: 0, top: 0, lost: 0, cupAt: 0, play: 0,
     skills: {}, coach: { flat: 0, smooth: 0, edge: 0, tidy: 0 }, brain: null, vets: [], family: [], past: [], trackSeed: seed + 1, trackNo: 1, trackGen: 0, isPassed: false, bestTop: 0, okc: 0, rolled: false, gen: 0, passed: 0, allPassed: 0, quick: 0, streak: 0, bestStreak: 0, bestLap: 0, hist: [],
     car: 'hatch', cars: ['hatch'], cheers: 0, frenzies: 0, caught: 0, golds: 0, rush: 0, turbo: 0, rebirths: 0, goal: 0, got: [], tro: [], crashes: 0, dist: 0, races: 0, wins: 0, away: null, saved: 0, began: 0, seen: {}, daily: { day: '', best: 0, won: false, wins: 0 } };
 }
@@ -493,17 +493,17 @@ function restore(d) {
     s.star = Math.min(25, Math.round(had)); s.gen = Math.max(s.gen, s.brain ? 1 : 0); s.hist = []; s.streak = 0; s.moved = 4; return s;
   }
   for (const k of ['coins', 'run', 'peak', 'rate', 'calm', 'ideas', 'allIdeas', 'play', 'cupAt']) s[k] = num(d[k]); for (const k of ['lost', 'star', 'starGot', 'passed', 'goal', 'trackGen', 'bestTop', 'okc']) s[k] = int(d[k]);
-  for (const k in TREE) { const n = int(own(d.tree, k), Math.min(TREE[k].max, 3000)); if (n) s.tree[k] = n; if (TREE[k].fork && own(d.pick, k) === 1) s.pick[k] = 1; if (own(d.off, k) === 1) s.off[k] = 1; }
-  list(d.plots).slice(0, lv(s, 'land') + 1).forEach((p, i) => { p = obj(p); if (Object.keys(STOPS).includes(p.k) && p.l >= 1) s.plots[i] = { k: p.k, l: Math.max(1, int(p.l, 1500)), ...(p.alt === 0 || p.alt === 1 ? { alt: p.alt } : {}) }; });
+  for (const k in TREE) { const n = int(own(d.tree, k), Math.min(TREE[k].max, 9000)); if (n) s.tree[k] = n; if (TREE[k].fork && own(d.pick, k) === 1) s.pick[k] = 1; if (own(d.off, k) === 1) s.off[k] = 1; }
+  list(d.plots).slice(0, lv(s, 'land') + 1).forEach((p, i) => { p = obj(p); if (Object.keys(STOPS).includes(p.k) && p.l >= 1) s.plots[i] = { k: p.k, l: Math.max(1, int(p.l, 3000)), ...(p.alt === 0 || p.alt === 1 ? { alt: p.alt } : {}) }; });
   s.found = [...new Set(list(d.found))].filter(i => Number.isInteger(i) && i >= 0 && i < REACT.length);
   s.world = int(d.world, WORLDS.length - 1); s.top = Math.max(s.world, int(d.top, WORLDS.length - 1)); s.ease = int(d.ease, MAXL - 1);
   let room = slots(s); for (const k in HAZ) { const h = own(d.haz, k); if (h && h.l >= 1) { const on = h.on === true && room-- > 0; s.haz[k] = { l: clamp(int(h.l), 1, MAXL), on, tests: list(h.tests).filter(Number.isFinite).slice(-3 - MAXL).map(x => clamp(x, 0, 1)), skips: int(h.skips, 99), n: int(h.n) }; } }
   let seats = lv(s, 'skill'); for (const k in SKILLS) { const q = own(d.skills, k); if (q) s.skills[k] = { n: int(q.n), on: q.on === true && seats-- > 0, at: int(q.at) }; }
   let left = coachPoints(s); for (const k in COACH) { s.coach[k] = Math.min(left, int(own(d.coach, k), 5)); left -= s.coach[k]; }
-  if (d.v < 6) { const o = k => int(own(d.tree, k), 8); fit(s, { exam: o('exam'), brain: Math.min(5, o('brain')), eyes: Math.min(3, o('eyes')), bend: +!!o('bend'), jump: +!!o('jump') }); }
+  if (d.v < 6) { s.goal = Math.min(s.goal, 31); /* four goals are new, and stand before the endless ones */ const o = k => int(own(d.tree, k), 8); fit(s, { exam: o('exam'), brain: Math.min(5, o('brain')), eyes: Math.min(3, o('eyes')), bend: +!!o('bend'), jump: +!!o('jump') }); }
   else {
-    for (const k of PART_IDS) { const q = own(d.parts, k); if (q && q.l >= 1) s.parts[k] = { l: int(q.l, 3000), on: k === 'cell' || q.on === true, oc: k !== 'cell' && q.oc === true }; } while (power(s).used > power(s).of) { const k = PART_IDS.filter(k => k !== 'cell' && s.parts[k] && s.parts[k].on).pop(); s.parts[k].on = s.parts[k].oc = false; }
-    s.bend = d.bend === true; s.bang = int(d.bang, 60); const u = obj(d.used), n = net(s); s.used = { rays: clamp(int(u.rays), n.rays, MAXR), hidden: clamp(int(u.hidden), n.hidden, MAXH), sense: n.sense || u.sense === true, jump: n.jump || u.jump === true };
+    for (const k of PART_IDS) { const q = own(d.parts, k); if (q && q.l >= 1) s.parts[k] = { l: int(q.l, 9000), on: k === 'cell' || q.on === true, oc: k !== 'cell' && q.oc === true, ...(q.wait === true && !q.on ? { wait: true } : {}) }; } while (power(s).used > power(s).of) { const k = PART_IDS.filter(k => k !== 'cell' && s.parts[k] && s.parts[k].on).pop(); s.parts[k].on = s.parts[k].oc = false; }
+    s.bend = d.bend === true; s.bang = int(d.bang, 60); const n = net(s), mark = u => ({ rays: clamp(int(u.rays), n.rays, MAXR), hidden: clamp(int(u.hidden), n.hidden, MAXH), sense: n.sense || u.sense === true, jump: n.jump || u.jump === true }); s.used = mark(obj(d.used)); s.most = most(s.used, mark(obj(d.most)));
   }
   s.vets = list(d.vets).map(obj).map(v => ({ b: mind(v.b), n: num(v.n, 0, 12), sum: Number.isFinite(v.sum) ? clamp(v.sum, -500, 500) : 0 })).filter(v => v.b).slice(0, 10);
   s.family = list(d.family).map(obj).map(f => ({ name: NAMES.includes(f.name) ? f.name : NAMES[0], b: mind(f.b), traits: Object.fromEntries(TRAITS.map(k => [k, num(own(f.traits, k), 0, 1)])), run: int(f.run) })).filter(f => f.b).slice(0, 3);
@@ -514,8 +514,9 @@ function restore(d) {
   for (const k in obj(d.seen)) if (/^[a-z0-9]{1,16}$/.test(k)) s.seen[k] = 1; if (d.moved === 4) s.moved = 4;
   return s;
 }
-function fit(s, o) { // what the old tree held turns into lab parts that do exactly the same
-  const put = (k, l) => { if (l) s.parts[k] = { l, on: true, oc: false }; }; put('sim', o.exam); put('core', o.brain * 2); put('cam', [0, 1, 4, 10][o.eyes]); put('map', o.bend); s.bend = !!o.bend; /* brains trained with the old bend sense keep it */ put('radar', o.jump); put('cell', Math.max(0, parts(s).length - 2)); s.used = net(s);
+const most = (a, b) => ({ rays: Math.max(a.rays, b.rays), hidden: Math.max(a.hidden, b.hidden), sense: a.sense || b.sense, jump: a.jump || b.jump });
+function fit(s, o) { // what the old tree held turns into lab parts that do the same or a little more
+  const put = (k, l) => { if (l) s.parts[k] = { l, on: true, oc: false }; }; put('sim', o.exam); put('core', o.brain * 2); put('cam', [0, 1, 4, 10][o.eyes]); put('map', o.bend); s.bend = !!o.bend; /* brains trained with the old bend sense keep it */ put('radar', o.jump); put('cell', Math.max(0, parts(s).length - 2)); s.used = net(s); s.most = net(s);
 }
 const NAMES = ['Ada', 'Bruno', 'Cleo', 'Dario', 'Elsa', 'Finn', 'Greta', 'Hugo', 'Iris', 'Jonas', 'Kaya', 'Leo', 'Mina', 'Nico', 'Olga', 'Pablo'], TRAITS = ['finish', 'speed', 'flat', 'smooth', 'edge', 'tidy'];
 
@@ -574,9 +575,9 @@ class Game {
     return p * 10 + (c.done && c.mark < 0 ? 3 : 0) + p * (pace * (c.done ? 2 : 1) + (1 - edge) * 2 + gas * ((s.skills.flat && s.skills.flat.on ? 8 : 0) + .8 * k.flat) + 1.6 * (k.smooth * (1 - Math.min(1, 2 * c.jerk / n)) + k.edge * edge + k.tidy * (1 - edge)));
   }
   // ---------- Pay ----------
-  earn(n) { const s = this.s; for (const k of ['coins', 'earned', 'run']) s[k] = Math.min(1e300, s[k] + n); if (s.run > s.peak) s.peak = s.run; }
-  pay(n, x, y, big, skill) { this.earn(n); this.made += n; if (x !== undefined) this.emit('pay', { n, x, y, big: !!big, ...(skill ? { skill } : {}) }); }
-  idea(n) { n = n * this.dish * labIdeas(this.s) * Math.pow(2, this.s.bang) || 0; this.s.ideas += n; this.s.allIdeas += n; return n; }
+  earn(n) { const s = this.s; if (!(n < Infinity)) n = n === Infinity ? 1e300 : 0; for (const k of ['coins', 'earned', 'run']) s[k] = Math.min(1e300, s[k] + n); if (s.run > s.peak) s.peak = s.run; }
+  pay(n, x, y, big, skill) { n = Math.min(1e300, n) || 0; this.earn(n); this.made = Math.min(1e300, this.made + n); if (x !== undefined) this.emit('pay', { n, x, y, big: !!big, ...(skill ? { skill } : {}) }); }
+  idea(n) { n = Math.min(1e300, n * this.dish * labIdeas(this.s) * Math.pow(2, this.s.bang)) || 0; this.s.ideas += n; this.s.allIdeas += n; return n; }
   mult() { const s = this.s; return allPay(s) * thrillPay(this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * this.extra * this.paid * (fork(s, 'length') === 0 ? 3 : 1); }
   visit(c, j, m, echo) { // a car reaches plot j. echo: the bell or the wave sets it off
     const s = this.s, p = s.plots[j]; if (!p) return; const k = p.k, a = p.alt, R = this.react[j], prev = (j + PLOTS - 1) % PLOTS, loud = echo === 'loud'; let u = 1, big = c.gold, plus = 0;
@@ -678,7 +679,7 @@ class Game {
     const done = R.filter(c => c.done).length, far = R.reduce((a, c) => c.top > a.top ? c : a), was = s.bestTop, first = !s.allPassed; for (const c of R) if (c.vet) { c.vet.done = +ended(c); c.vet.runs++; }
     note(rs); const petted = R.find(c => c.pet), all = [...new Set([...rs.map(x => x.v), ...this.pool, ...this.vets])].sort((a, b) => est(b) - est(a)), keep = first ? 3 : veterans(s);
     this.vets = all.slice(0, keep); this.parents = all.slice(0, 5); this.pool = all.slice(keep, Math.max(8, keep + 3)); this.pet = petted ? petted.brain : null; this.champ = s.brain = this.vets[0].b;
-    s.vets = this.vets.map(v => ({ b: Array.from(v.b, x => +x.toFixed(4)), sum: +v.sum.toFixed(4), n: v.n })); s.gen++; s.trackGen++; if (!s.past.length) this.keepPast(0, R[R.length - 1].brain);
+    s.vets = this.vets.map(v => ({ b: Array.from(v.b, x => +x.toFixed(4)), sum: +v.sum.toFixed(4), n: v.n })); s.gen++; s.trackGen++; s.used = net(s); if (!s.past.length) this.keepPast(0, R[R.length - 1].brain);
     if (s.allPassed && R.length) this.idea(done / R.length * (1 + .5 * s.world)); // whoever finishes has shown the others something
     const best = Math.min(1, far.top / whole), passedBest = !this.drill && far.top > was + 8; if (!this.drill) { this.flat = passedBest ? 0 : this.flat + 1; s.bestTop = Math.max(was, Math.min(whole, far.top)); if (passedBest && !s.isPassed) this.emit('record', { p: s.bestTop / whole, x: far.x, y: far.y }); }
     if (done && !s.past.some(p => p.n)) this.keepPast(s.gen, this.champ);
@@ -753,7 +754,7 @@ class Game {
     s.play += sec; s.rush = Math.max(0, s.rush - sec); s.turbo = Math.max(0, s.turbo - sec); if (this.cool > 0) this.cool = Math.max(0, this.cool - sec);
     if (this.frenzy > 0) { this.frenzy = Math.max(0, this.frenzy - sec); this.thrill = 1; if (!this.frenzy) { this.thrill = 0; this.rest = REST; this.emit('calm'); } }
     else { this.rest = Math.max(0, this.rest - sec); if (!(this.thrill >= 1 && lv(s, 'frenzy'))) this.thrill = Math.max(0, this.thrill - sec * .06 * (fork(s, 'mood') === 1 ? .3 : 1)); } // a full ring waits for your tap
-    this.madeFor += sec; if (this.madeFor >= 1) { const now = this.made / this.madeFor, k = 1 - Math.exp(-this.madeFor / 25); s.rate += (now - s.rate) * (s.rate ? k : 1);
+    this.madeFor += sec; if (this.madeFor >= 1) { const now = Math.min(1e300, this.made / this.madeFor), k = 1 - Math.exp(-this.madeFor / 25); s.rate += (now - s.rate) * (s.rate ? k : 1);
       const plain = now / (thrillPay(this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * (s.rush > 0 ? 3 : 1) * trackSpeed(s, this.thrill) / trackSpeed({ ...s, turbo: 0 })); s.calm += (plain - s.calm) * (s.calm ? 1 - Math.exp(-this.madeFor / 60) : 1); // without cheers and gifts: what the road earns alone
       this.made = this.madeFor = 0; }
     this.crewAt = (this.crewAt || 0) + sec; if (this.crewAt < .5) return; this.crewAt = 0; this.help();
@@ -779,17 +780,18 @@ class Game {
     if (id === 'start') s.tree.tickets = Math.max(lv(s, 'tickets'), 25 * lv(s, 'start')); this.emit('buy', { id, n: k }); return k;
   }
   // ---------- The AI lab ----------
-  grown() { // a part that works for the first time starts silent, so nobody forgets how to drive. Unplugging and plugging back in changes nothing
-    const s = this.s, u = s.used, n = net(s), all = new Set([...this.vets, ...this.pool, ...this.parents].map(v => v.b)); this.cars.forEach(c => { if (!c.net) all.add(c.brain); }); for (const q of this.queue) for (const v of q.who) all.add(v.b); if (this.champ) all.add(this.champ); for (const f of s.family) all.add(f.b);
-    for (const b of all) { if (n.hidden > u.hidden) silence(b, u.hidden, n.hidden); if (n.rays > u.rays) silenceRays(b, u.rays, n.rays); if (n.sense && !u.sense) silenceSense(b, 0); if (n.jump && !u.jump) silenceSense(b, 1); }
-    s.used = { rays: Math.max(u.rays, n.rays), hidden: Math.max(u.hidden, n.hidden), sense: u.sense || n.sense, jump: u.jump || n.jump };
+  grown() { // a part the class has not driven with starts silent, so nobody forgets how to drive. The family book keeps its own mark, because nobody in it trains on
+    const s = this.s, n = net(s), all = new Set([...this.vets, ...this.pool, ...this.parents].map(v => v.b)); this.cars.forEach(c => { if (!c.net) all.add(c.brain); }); for (const q of this.queue) for (const v of q.who) all.add(v.b); if (this.champ) all.add(this.champ);
+    for (const [set, u] of [[all, s.used], [[...s.family.map(f => f.b), ...(this.mix || [])], s.most]]) for (const b of set) { if (n.hidden > u.hidden) silence(b, u.hidden, n.hidden); if (n.rays > u.rays) silenceRays(b, u.rays, n.rays); if (n.sense && !u.sense) silenceSense(b, 0); if (n.jump && !u.jump) silenceSense(b, 1); }
+    s.used = most(s.used, n); s.most = most(s.most, n);
   }
   improve(id, n = 1) { // installs a part or raises its level. Returns how many levels were bought
     const s = this.s, u = PARTS[id]; let k = 0; if (!u || !Object.keys(PARTS).includes(id) || !partOpen(s, id)) return 0; const was = s.parts[id] ? tier(s.parts[id].l) : -1, m = matter(s);
-    while (k < n) { const c = partCost(s, id); if (!(s.ideas >= c)) break; s.ideas -= c; if (s.parts[id]) s.parts[id].l++; else { const p = power(s); s.parts[id] = { l: 1, on: id === 'cell' || p.used < p.of, oc: false }; } k++; } if (!k) return 0; this.grown();
+    while (k < n) { const c = partCost(s, id); if (!(s.ideas >= c)) break; s.ideas -= c; if (s.parts[id]) s.parts[id].l++; else { const p = power(s); const on = id === 'cell' || p.used < p.of; s.parts[id] = { l: 1, on, oc: false, ...(on ? {} : { wait: true }) }; } k++; } if (!k) return 0;
+    if (id === 'cell') for (const j of PART_IDS) { const p = s.parts[j], w = power(s); if (p && p.wait && w.used < w.of) { p.on = true; delete p.wait; this.emit('plugged', { id: j }); } } this.grown();
     const t = tier(s.parts[id].l); if (was >= 0 && t > was) this.emit('metal', { id, t }); if (matter(s) > m) this.emit('fleet', { t: matter(s) }); return k;
   }
-  plug(id) { const s = this.s, p = s.parts[id], w = power(s); if (!p || id === 'cell' || (!p.on && w.used >= w.of)) return false; p.on = !p.on; p.oc = false; this.grown(); return true; }
+  plug(id) { const s = this.s, p = s.parts[id], w = power(s); if (!p || id === 'cell' || (!p.on && w.used >= w.of)) return false; p.on = !p.on; p.oc = false; delete p.wait; this.grown(); return true; }
   overclock(id) { const s = this.s, p = s.parts[id], w = power(s); if (!p || id === 'cell' || !p.on || (!p.oc && w.used + 2 > w.of)) return false; p.oc = !p.oc; this.grown(); return true; }
   choose(id, side) { if (fork(this.s, id) < 0) return false; this.s.pick[id] = side ? 1 : 0; return true; }
   place(i, k) { // free, as often as you like. The plot keeps its level
@@ -801,7 +803,7 @@ class Game {
   swap(i, j) { const P = this.s.plots, a = P[i], b = P[j]; if (!a || !b || i === j) return false; P[i] = { ...b, l: a.l }; P[j] = { ...a, l: b.l }; for (const q of [i, j]) { if (P[q].l < ALT_AT) delete P[q].alt; } this.street(); return true; }
   toggle(id) { const s = this.s, h = s.haz[id]; if (!h || (!h.on && onNow(s).length >= slots(s))) return false; h.on = !h.on; this.dirty = onNow(s).join() !== this.recipe; return true; } // the next run starts on a new road
   reroll() { const s = this.s; if (!lv(s, 'reroll') || s.rolled || this.race || !s.allPassed) return false; s.streak = 0; this.newTrack(); s.rolled = true; return true; }
-  goal() { const s = this.s, g = goalOf(s); if (g.at < g.target) return null; const n = Math.max(10, Math.min(s.rate * 45, g.i < 8 ? 10 * (g.i + 1) : Infinity)), ideas = this.idea(g.ideas); this.earn(n); s.got.push(g.i); while (s.got.includes(s.goal)) { s.got.splice(s.got.indexOf(s.goal), 1); s.goal++; } return { n, ideas }; }
+  goal() { const s = this.s, g = goalOf(s); if (g.at < g.target) return null; const n = Math.max(10, Math.min(s.rate * 45, g.i < 3 ? 10 * (g.i + 1) : Infinity)), ideas = this.idea(g.ideas); this.earn(n); s.got.push(g.i); while (s.got.includes(s.goal)) { s.got.splice(s.got.indexOf(s.goal), 1); s.goal++; } return { n, ideas }; }
   balloon() {
     const s = this.s, x = this.r(); s.caught++;
     if (x < .35) { const n = Math.max(40, s.rate * 20); this.earn(n); return { kind: 'cash', n }; }
@@ -816,7 +818,7 @@ class Game {
     const s = this.s; if (this.race) return 0; this.collectAway(); const gain = starGain(s); if (gain < 1) return 0; s.star += gain; s.starGot += gain; s.rebirths++; this.wipe(); return gain;
   }
   bigBang() { // a rebirth that also takes the warp drive, for a universe where everything pays a thousand times as much
-    const s = this.s; if (this.race || lv(s, 'warp') < bangNeed(s)) return false; this.collectAway(); const gain = starGain(s); s.star += gain; s.starGot += gain; s.bang++; delete s.tree.warp; this.wipe(); this.emit('bang', { n: s.bang }); return true;
+    const s = this.s; if (this.race || lv(s, 'warp') < bangNeed(s)) return false; this.collectAway(); const gain = starGain(s); s.star += gain; s.starGot += gain; s.bang++; delete s.tree.warp; this.wipe(); this.emit('bang', { n: s.bang }); return gain || true;
   }
   wipe() {
     const s = this.s; Object.assign(s, { coins: 5, run: 0, rate: 0, calm: 0, rush: 0, turbo: 0 }); delete s.tree.crowd; s.tree.tickets = 25 * lv(s, 'start'); if (!s.tree.tickets) delete s.tree.tickets; s.plots = s.plots.map(p => p && { k: p.k, l: 1 });
@@ -834,7 +836,7 @@ class Game {
   }
   // Drives the coming cup in its head, without boosts: seconds behind the quickest rival (below 0 is ahead), or null if the AI would not finish.
   forecast() {
-    const s = this.s; if (!this.champ || this.race) return null; const key = [s.gen, s.races, s.world, s.lost, JSON.stringify(s.pick), JSON.stringify(net(s))].join(); if (this.dry && this.dry.key === key) return this.dry.gap;
+    const s = this.s; if (!this.champ || this.race) return null; const key = [s.gen, s.races, s.world, s.lost, JSON.stringify(spec(s)), JSON.stringify(net(s))].join(); if (this.dry && this.dry.key === key) return this.dry.gap;
     this.line(); const R = this.race; R.dry = true; try { while (!R.over) this.stepRace(); } finally { this.race = null; }
     this.dry = { key, gap: R.cars[3].finish ? R.cars[3].finish - Math.min(...R.cars.slice(0, 3).map(e => e.finish || 1e9)) : null }; return this.dry.gap;
   }
