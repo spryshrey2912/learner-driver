@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Crashborn</title>
-<meta name="description" content="Crashborn is an incremental racing game where you never touch the wheel. Teach tiny cars to drive with a real neural network, build stops beside the road, teach them rain, ice and traffic, build them a brain part by part, and take them from a quiet meadow to the speed of light.">
+<meta name="description" content="Crashborn is an incremental racing game about teaching tiny cars to drive. Take the wheel and a real neural network learns from your lap, build stops beside the road, teach them rain, ice and traffic, build them a brain part by part, and take them from a quiet meadow to the speed of light.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#d5dcc0">
 <meta property="og:title" content="Crashborn"><meta property="og:description" content="They crash. They learn. Teach a swarm of tiny cars to drive with a real neural network."><meta property="og:type" content="website"><meta property="og:image" content="https://spryshrey2912.github.io/learner-driver/cover.jpg"><meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="lab.css"><link rel="stylesheet" href="school.css">
 </head><body class="fresh">
 <main id="stage" aria-label="The road"></main>
 <header id="top">
@@ -17,6 +17,7 @@
 <nav id="rail" aria-label="Places">
   <button class="rb" data-open="tree" hidden><i data-icon="tree"></i><span>Tree</span></button>
   <button class="rb" data-open="lab" hidden><i data-icon="lab"></i><span>AI lab</span></button>
+  <button class="rb" data-open="school" hidden><i data-icon="school"></i><span>School</span></button>
   <button class="rb" data-open="menu" hidden><i data-icon="menu"></i><span>Menu</span></button>
 </nav>
 <section id="hello" hidden><h1>Crash<em>born</em></h1><p>These little cars have no driver.<br>Teach them, and build a world around them.</p><button class="go" id="start">Start the engines</button><button id="mute">Sound is on</button></section>
@@ -32,5 +33,5 @@
 <div id="toasts" aria-hidden="true"></div><div id="say" class="vh" role="status"></div><div id="tip" hidden></div><div id="shout" aria-hidden="true" hidden></div>
 <dialog id="sheet" aria-labelledby="sh"></dialog>
 <dialog id="ask" aria-labelledby="ah"></dialog>
-<script src="tree.js"></script><script src="engine.js"></script><script src="world.js"></script><script src="sound.js"></script><script src="ui.js"></script><script src="lab.js"></script>
+<script src="tree.js"></script><script src="engine.js"></script><script src="world.js"></script><script src="sound.js"></script><script src="ui.js"></script><script src="lab.js"></script><script src="school.js"></script>
 </body></html>

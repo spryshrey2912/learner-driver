@@ -73,7 +73,7 @@ export class World {
     this.half = track.half / 10; this.ox = (x0 + x1) / 20; this.oz = (z0 + z1) / 20; this.hx = (x1 - x0) / 20 + 12.8; this.hz = (z1 - z0) / 20 + 9; // the island hugs its road
     this.P = Array.from({ length: track.N }, (_, i) => ({ x: this.X(track.px[i]), z: this.Z(track.py[i]), a: track.ang[i], c: track.curv[i] * 10, y: track.z[i] / 10, up: track.up[i] / 10, b: Math.sin(track.bank[i]), under: track.under[i] }));
     this.still = []; this.spots = []; this.yards = []; this.flat = []; this.discs = []; this.masked = []; this.stops = []; this.roadY = .3;
-    this.measure(); this.places(sites); this.landmark(); this.scatter(); this.ground(); this.slab(); this.road(); this.hazards(); if (!lite) { this.people(people); this.memory(span); } this.weather();
+    this.measure(); this.places(sites); if (track.over) for (let u = 0; u <= 1; u += .1) { const e = loopAt(this, u); this.take(e.x, e.z, this.half + .4, 0); } this.landmark(); this.scatter(); this.ground(); this.slab(); this.road(); this.hazards(); if (!lite) { this.people(people); this.memory(span); } this.weather();
     if (this.still.length) this.add(new THREE.Mesh(this.own(mergeGeometries(this.still)), STILL), true); this.still = null; this.paper = null;
   }
   X(x) { return x / 10 - this.ox; } Z(y) { return y / 10 - this.oz; }
@@ -87,11 +87,12 @@ export class World {
     const T = this.track, { px, py, N } = T, d = j => (px[j] - x) ** 2 + (py[j] - y) ** 2; if (i === undefined || i >= N) { i = 0; let b = 1e18; for (let j = 0; j < N; j++) { const q = d(j); if (q < b) { b = q; i = j; } } } else for (let n = 0; n < 40; n++) { const j = (i + 1) % N, k = (i + N - 1) % N, q = d(i); if (d(j) < q) i = j; else if (d(k) < q) i = k; else break; }
     const a = T.ang[i], c = cos(a), s = sin(a), dx = x - px[i], dy = y - py[i], f = max(-1, min(1, (dx * c + dy * s) / 10)), o = (dy * c - dx * s) / 10, P = this.P, p = P[i], q = P[(i + (f < 0 ? N - 1 : 1)) % N], g = abs(f), b = lerp(p.b, q.b, g); return { i, f, o, b, y: lerp(p.y, q.y, g) + abs(b) * this.half - o * b, slope: (P[(i + 1) % N].y - P[(i + N - 1) % N].y) / 2 };
   }
+  loop(u) { return loopAt(this, u); }
   // Where a car really is: position and turn, also upside down in an upright loop. a: where it points, up: how far above the road.
   ride(x, y, i, a = 0, up = 0) {
     const r = this.base(x, y, i), O = this.track.over, N = this.track.N; let X = this.X(x), Y = this.roadY + r.y + up, Z = this.Z(y); const k = O ? (r.i - O.i + N) % N + r.f : 1e9;
-    if (O && k >= 0 && k <= O.len) { const e = loopAt(this, k / O.len), da = a - this.P[O.i].a, w = r.o; X = e.x + e.sx * w + e.ux * up; Y = this.roadY + e.y + e.uy * up; Z = e.z + e.sz * w + e.uz * up; M3.makeBasis(V.set(e.tx, e.ty, e.tz), W.set(e.ux, e.uy, e.uz), S3.set(e.sx, 0, e.sz)); const q = new THREE.Quaternion().setFromRotationMatrix(M3).multiply(Q.setFromAxisAngle(UP, -Math.atan2(sin(da), cos(da)))); return { x: X, y: Y, z: Z, q, i: r.i, loop: true, flatY: this.roadY + r.y }; }
-    const da = a - this.track.ang[r.i], pitch = Math.atan(r.slope) * cos(da) + r.b * sin(da) * -1, roll = -r.b * cos(da) - Math.atan(r.slope) * sin(da); return { x: X, y: Y, z: Z, q: new THREE.Quaternion().setFromEuler(E3.set(-roll, -a, pitch, 'YZX')), i: r.i, flatY: Y - up };
+    if (O && k >= 0 && k <= O.len) { const e = loopAt(this, k / O.len), da = a - this.P[O.i].a, w = r.o; X = e.x + e.sx * w + e.ux * up; Y = this.roadY + e.y + e.uy * up; Z = e.z + e.sz * w + e.uz * up; M3.makeBasis(V.set(e.tx, e.ty, e.tz), W.set(e.ux, e.uy, e.uz), S3.set(e.sx, 0, e.sz)); const q = new THREE.Quaternion().setFromRotationMatrix(M3).multiply(Q.setFromAxisAngle(UP, -Math.atan2(sin(da), cos(da)))); return { x: X, y: Y, z: Z, q, i: r.i, loop: true, u: k / O.len, o: w, flatY: this.roadY + r.y }; }
+    const da = a - this.track.ang[r.i], pitch = Math.atan(r.slope) * cos(da) + r.b * sin(da) * -1, roll = -r.b * cos(da) - Math.atan(r.slope) * sin(da); return { x: X, y: Y, z: Z, q: new THREE.Quaternion().setFromEuler(E3.set(-roll, -a, pitch, 'YZX')), i: r.i, flatY: Y - up, u: k / (O ? O.len : 1), o: r.o };
   }
   measure() { // distance to the road on a grid of one unit
     const { hx, hz, P } = this, w = this.gw = Math.ceil(hx * 2) + 3, h = Math.ceil(hz * 2) + 3, D = this.D = new Float32Array(w * h), near = this.near = new Int16Array(w * h).fill(-1); /* near: the closest bit of road that lies on the ground */
