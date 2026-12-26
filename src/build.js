@@ -11,7 +11,7 @@ const world = require('esbuild').buildSync({ entryPoints: [at('world/index.js')]
 // Only the icons named in the PH table of ui.js go in, as path data.
 const table = read('ui.js').match(/const PH = \{[\s\S]*?\n\};/)[0], glyphs = {};
 for (const n of new Set(Object.values(new Function(table + 'return PH')()))) glyphs[n] = [...fs.readFileSync(at(`../node_modules/@phosphor-icons/core/assets/${n.split('-').pop()}/${n}.svg`), 'utf8').matchAll(/<path d="([^"]+)"/g)].map(m => m[1]).join('');
-for (const f of ['engine', 'world', 'sound', 'ui', 'lab']) { const js = f === 'world' ? world : f === 'ui' ? swap(read('ui.js'), "'use strict';", `'use strict';\nconst GLYPH = ${JSON.stringify(glyphs)};`) : read(f + '.js'); if (/<\/script/i.test(js)) throw Error(f + '.js contains a closing script tag'); h = swap(h, `<script src="${f}.js"></script>`, `<script>\n${js}</script>`); }
+for (const f of ['tree', 'engine', 'world', 'sound', 'ui', 'lab']) { const js = f === 'world' ? world : f === 'ui' ? swap(read('ui.js'), "'use strict';", `'use strict';\nconst GLYPH = ${JSON.stringify(glyphs)};`) : read(f + '.js'); if (/<\/script/i.test(js)) throw Error(f + '.js contains a closing script tag'); h = swap(h, `<script src="${f}.js"></script>`, `<script>\n${js}</script>`); }
 // Only the scripts packed here may run, and nothing may be loaded from elsewhere.
 const hashes = [...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => `'sha256-${require('crypto').createHash('sha256').update(m[1]).digest('base64')}'`);
 h = swap(h, '<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hashes.join(' ')}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">`);

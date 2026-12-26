@@ -147,14 +147,14 @@ function makeTrack(seed, shape, half, haz = {}, hard = 0) {
   t.seed = seed; t.shape = shape; t.half = half; t.rocks = []; t.near = new Uint8Array(t.N);
   const r = rng(seed ^ 77), n = Math.min(rocks, t.N / 6 | 0, 250); let side = r() < .5 ? 1 : -1;
   for (let k = 0; k < n; k++) {
-    const i = (t.start + 14 + ((k + .3 + .4 * r()) / n * (t.N - 24) | 0)) % t.N; side = r() < .75 ? -side : side; if (t.over && (i - t.over.i + t.N + 4) % t.N < t.over.len + 8) continue;
+    const i = (t.start + 14 + ((k + .3 + .4 * r()) / n * (t.N - 24) | 0)) % t.N; side = r() < .75 ? -side : side; if (t.under[i] || t.up[i] > 20) continue; if (t.over && (i - t.over.i + t.N + 4) % t.N < t.over.len + 8) continue;
     const o = side * 26 * (.35 + .2 * r()), size = 6 + r() * 3 + Math.min(5, Math.max(0, rocks - n) * .1), x = t.px[i] - Math.sin(t.ang[i]) * o, y = t.py[i] + Math.cos(t.ang[i]) * o; t.rocks.push({ x, y, r: size, i, v: r() });
     for (let d = -3; d <= 3; d++) t.near[(i + d + t.N) % t.N] = t.rocks.length;
   }
   const N = t.N, h = rng(seed ^ 991), mod = i => (i % N + N) % N, taken = new Uint8Array(N); // hazards keep clear of the start and of each other
   t.grip = new Float32Array(N).fill(haz.rain ? .72 * .87 ** (haz.rain - 1) : 1); t.wind = new Float32Array(N); t.slim = new Float32Array(N); t.gap = new Uint8Array(N); t.ice = new Uint8Array(N); t.zones = []; t.movers = [];
   t.wet = haz.rain ? Math.min(1, .4 + haz.rain * .06) : 0; t.night = haz.night ? Math.min(1, .6 + haz.night * .04) : 0; t.range = haz.night ? Math.max(35, 75 - 4 * haz.night) : RANGE; t.gapV = haz.gap ? Math.min(190, 135 + 5 * haz.gap) : 0;
-  for (let k = -6; k < 14; k++) taken[mod(t.start + k)] = 1; if (t.over) for (let k = -6; k < t.over.len + 4; k++) taken[mod(t.over.i + k)] = 1;
+  for (let k = -6; k < 14; k++) taken[mod(t.start + k)] = 1; if (t.over) for (let k = -6; k < t.over.len + 4; k++) taken[mod(t.over.i + k)] = 1; for (let i = 0; i < N; i++) if (t.under[i] || t.up[i] > 20) taken[i] = 1; /* bridges stay clear */
   const zone = (kind, n, len, score, f) => { for (let q = 0; q < n; q++) { let b = -1, bs = -1e9; // score above 0 looks for bends, below 0 for straights
     for (let u = 0; u < 12; u++) { const i = h() * N | 0; let ok = true, c = 0; for (let k = -4; k < len + 4; k++) { const j = mod(i + k); if (taken[j] || (kind !== 'wind' && kind !== 'ice' && t.near[j])) ok = false; c += Math.abs(t.curv[j]); } if (ok && c * score > bs) { bs = c * score; b = i; } }
     if (b < 0) continue; for (let k = -4; k < len + 4; k++) taken[mod(b + k)] = 1; const side = h() < .5 ? 1 : -1; t.zones.push({ kind, i: b, len, side }); for (let k = 0; k < len; k++) f(mod(b + k), side, t.zones.length); } };
@@ -222,14 +222,15 @@ function newCar(t, brain, i = t.start) {
     chain: 0, links: 0, kind: '', w: 1, saved: 0, mark: -1, shield: 0, gold: false, pet: false, made: 0, brakes: 0, cam: 0, got: 0, shots: null, base: (i - t.start + t.N) % t.N, near: 0,
     inp: new Float32Array(MAXR + 3), hid: new Float32Array(MAXH), out: new Float32Array(2), rays: new Float32Array(MAXR) };
 }
-const PULL = 150, OVER = 85; // how hard a slope pulls, and the speed an upright loop asks for
+const PULL = 150, OVER = 85, LOOPED = 2.5; // LOOPED: the way through an upright loop is that much longer than it looks from above.
+// how hard a slope pulls, and the speed an upright loop asks for
 function drive(t, c, spec, steer, gas, grip = spec.grip) {
   c.v = clamp(c.v + (gas > 0 ? gas * spec.accel * (1 - c.v / spec.vmax) : gas * 260) * DT, 0, spec.vmax * 1.2); // a rocket can push past the top speed for a moment
   // Turning is limited by the steering lock when slow and by tyre grip when fast.
   const i0 = c.i, up = t.slope[i0]; if (up) c.v = Math.max(0, c.v - up * PULL * DT); if (t.bank[i0]) grip *= 1 + 1.4 * Math.max(-.2, t.bank[i0] * Math.sign(steer)); if (t.crest[i0]) grip *= clamp(1 + t.crest[i0] * c.v * c.v / 420, .7, 1.25); // a climb costs speed, a banked bend holds the car, and a crest makes it light
   const turn = Math.min(c.v / 26, grip / Math.max(c.v, 1));
-  c.a += steer * turn * DT;
-  c.x += Math.cos(c.a) * c.v * DT; c.y += Math.sin(c.a) * c.v * DT;
+  const q = t.over && (i0 - t.over.i + t.N) % t.N < t.over.len ? DT / LOOPED : DT; c.a += steer * turn * q;
+  c.x += Math.cos(c.a) * c.v * q; c.y += Math.sin(c.a) * c.v * q;
   c.time += DT; c.n++;
   let bi = c.i, bd = 1e9;
   const px = t.px, py = t.py, N = t.N, x = c.x, y = c.y; for (let k = -3; k <= 4; k++) { let j = c.i + k; if (j < 0) j += N; else if (j >= N) j -= N; const u = x - px[j], v = y - py[j], d = u * u + v * v; if (d < bd) { bd = d; bi = j; } }
@@ -648,7 +649,7 @@ class Game {
   levels() { const s = this.s, h = {}; for (const k of onNow(s)) h[k] = eased(s, k); return h; }
   build() {
     const s = this.s, t = this.track = makeTrack(s.trackSeed, worldOf(s).shape, HALF, this.levels(), s.hard); this.crashes = []; this.spill = []; this.drill = null; this.flat = 0; this.bounty = 0; this.wallPaid = false; this.spot = null;
-    this.long = Math.max(1, t.N / 260); this.sights = t.pieces.length + (t.over ? 1 : 0); this.paid = roadPay(s) * this.long; /* a long road has as many stops, so each pays more */ this.recipe = onNow(s).join(); this.stops = Array.from({ length: PLOTS }, (_, j) => Math.round((j + .55) / PLOTS * t.N)); this.at = new Int8Array(t.N).fill(-1); this.stops.forEach((p, j) => this.at[(t.start + p) % t.N] = j); this.street();
+    this.long = Math.max(1, t.N / 260); this.sights = t.pieces.length + (t.over ? 1 : 0); this.paid = roadPay(s) * this.long; /* a long road has as many stops, so each pays more */ this.recipe = onNow(s).join(); this.stops = Array.from({ length: PLOTS }, (_, j) => { const p = Math.round((j + .55) / PLOTS * t.N), ok = q => { const i = (t.start + q) % t.N; return !t.under[i] && t.up[i] < 1 && Math.abs(t.slope[i]) < .2 && !(t.over && (i - t.over.i + t.N + 2) % t.N < t.over.len + 4); }; for (let d = 0; d < t.N / 28; d++) for (const q of [p + d, p - d]) if (ok(q)) return q; return p; }); /* a stop stands on flat ground if it can */ this.at = new Int8Array(t.N).fill(-1); this.stops.forEach((p, j) => this.at[(t.start + p) % t.N] = j); this.street();
   }
   // Where plot j is: index into the track's points.
   stopAt(j) { return (this.track.start + this.stops[j]) % this.track.N; }
