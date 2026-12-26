@@ -2,8 +2,7 @@
 // No DOM here, so it also runs in Node (see engine.test.js).
 (function (root) {
 'use strict';
-const DT = 1 / 30, STEP = 10, CELL = 4, GRID = 110, COLS = 5, ROWS = 3;
-const W = GRID * COLS * 2 + 80, H = GRID * ROWS * 2 + 80, GW = Math.ceil(W / CELL), GH = Math.ceil(H / CELL);
+const DT = 1 / 30, STEP = 10, GRID = 110, COLS = 5, ROWS = 3, W = GRID * COLS * 2 + 80, H = GRID * ROWS * 2 + 80;
 const RACE_LAPS = 2, clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 function rng(seed) { // mulberry32
@@ -52,8 +51,61 @@ const SHAPES = {
   crater: r => { const from = r() * 6.283, sweep = 4.3 + r() * .5; return arm(r, Array.from({ length: 13 }, (_, i) => { const a = from + i / 12 * sweep; return [MX + Math.cos(a) * 385, MY + Math.sin(a) * 235]; }), 62); },
   orbit: r => tree(r, 9 + r() * 3 | 0, 20),
 };
-function layout(seed, shape, half) {
-  const r = rng(seed), P = SHAPES[shape](r);
+// Roads that cross themselves on purpose. One of the two always passes over the other on a bridge.
+const pen = (n, f, r) => { const m = r() < .5 ? 1 : -1, v = r() < .5 ? 1 : -1, w = [r() * 6, r() * 6]; return Array.from({ length: n }, (_, i) => { const a = i / n * 6.2832, [x, y] = f(a), k = 1 + .06 * Math.sin(2 * a + w[0]) + .05 * Math.sin(3 * a + w[1]); return [MX + m * x * k, MY + v * y * k]; }); };
+const KNOTS = {
+  eight: r => { const f = r() < .5 ? 1 : -1; return Array.from({ length: 22 }, (_, i) => { const a = i / 22 * 6.2832; return [MX + Math.sin(a) * 480, MY + f * Math.sin(2 * a) * (250 + r() * 30)]; }); },
+  ring: r => pen(28, a => { const k = 150 + 400 * Math.cos(a); return [k * Math.cos(a) - 200, k * Math.sin(a) * .95]; }, r), // a small round inside a large one
+  clover: r => pen(36, a => [170 * Math.sin(a) + 330 * Math.sin(2 * a), 150 * Math.cos(a) - 270 * Math.cos(2 * a)], r),
+};
+const CLEAR = 36, REACH = 78, DEEP = 14; // how high a bridge is, how near two stretches may come without one, and how many points along the road count as the same stretch
+// Pieces that replace a straight. Each is a list of points that starts at 0, 0 and ends on the x axis, with how high it climbs.
+function bent(parts) { // parts: [turn, length]. Follows them with a pen
+  const k = []; for (const [turn, len] of parts) { const n = Math.max(1, Math.round(len / 5)); for (let i = 0; i < n; i++) k.push(turn / n); } let a = 0, x = 0, y = 0; const P = [[0, 0]], w = 4;
+  for (let i = 0; i < k.length; i++) { let s = 0, n = 0; for (let j = Math.max(0, i - w); j <= Math.min(k.length - 1, i + w); j++) { s += k[j]; n++; } a += s / n; x += Math.cos(a) * 5; y += Math.sin(a) * 5; P.push([x, y]); }
+  const e = Math.atan2(y, x), c = Math.cos(-e), q = Math.sin(-e); return P.map(([x, y]) => [x * c - y * q, x * q + y * c]);
+}
+const PIECES = {
+  chicane: r => { const L = 260 + r() * 90, A = (24 + r() * 14) * (r() < .5 ? 1 : -1), P = []; for (let i = 0; i <= 50; i++) { const u = i / 50; P.push([u * L, A * Math.sin(u * 6.2832 * (L > 310 ? 1.5 : 1)) * Math.min(1, u * 5, (1 - u) * 5)]); } return { P, up: 0 }; },
+  loop: r => { const R = 58 + r() * 14, f = .68, s = r() < .5 ? 1 : -1; return { P: bent([[f * s, f * 125], [0, R / Math.tan(f)], [(6.2832 - 2 * f) * s, (6.2832 - 2 * f) * R], [0, R / Math.tan(f)], [f * s, f * 125]]), up: 1, in: f * 125, out: f * 125 }; },
+  tower: r => { const R = 66 + r() * 8, f = .68, s = r() < .5 ? 1 : -1; return { P: bent([[f * s, f * 125], [0, R / Math.tan(f)], [(12.5664 - 2 * f) * s, (12.5664 - 2 * f) * R], [0, R / Math.tan(f)], [f * s, f * 125]]), up: 2, in: f * 125, out: f * 125 }; }, // two turns on top of each other
+};
+function even(P, lift) { // the same line with a point at every STEP
+  let len = 0; const n = P.length, cum = [0]; for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n]; len += Math.hypot(b[0] - a[0], b[1] - a[1]); cum.push(len); }
+  const N = Math.round(len / STEP), px = new Float32Array(N), py = new Float32Array(N), up = new Float32Array(N);
+  for (let i = 0, j = 0; i < N; i++) { const s = i / N * len; while (cum[j + 1] < s) j++; const q = (j + 1) % n, t = (s - cum[j]) / (cum[j + 1] - cum[j] || 1); px[i] = P[j][0] + (P[q][0] - P[j][0]) * t; py[i] = P[j][1] + (P[q][1] - P[j][1]) * t; if (lift) up[i] = lift[j] + (lift[q] - lift[j]) * t; }
+  const ang = new Float32Array(N), curv = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const a = (i + N - 1) % N, b = (i + 1) % N; ang[i] = Math.atan2(py[b] - py[a], px[b] - px[a]); }
+  for (let i = 0; i < N; i++) { const d = ang[(i + 2) % N] - ang[(i + N - 2) % N]; curv[i] = Math.atan2(Math.sin(d), Math.cos(d)) / (4 * STEP); }
+  return { px, py, ang, curv, up, N, len };
+}
+// Lifts one road over the other wherever two stretches come too close. Returns null where that needs a wall instead of a ramp.
+function bridges(t, half, flat) {
+  const { px, py, N, curv, up } = t, near = []; for (let i = 0; i < N; i++) if (Math.abs(curv[i]) > 1 / (half + 4)) return null;
+  for (let i = 0; i < N; i++) for (let j = i + DEEP; j < N; j++) { const u = px[i] - px[j], v = py[i] - py[j], d = u * u + v * v; if (d < REACH * REACH) { if (N - j + i > DEEP) near.push(i, j); } else j += Math.max(0, (Math.sqrt(d) - REACH) / STEP | 0); }
+  if (flat && near.length) return null; if (near.length > 4000) return null;
+  for (let n = 0; ; n++) {
+    let wi = -1, wj = -1, gap = CLEAR * .92; for (let q = 0; q < near.length; q += 2) { const g = Math.abs(up[near[q]] - up[near[q + 1]]); if (g < gap) { gap = g; wi = near[q]; wj = near[q + 1]; } }
+    if (wi < 0) break; if (n > 24) return null; const i = up[wi] === up[wj] ? (wi * 7 + wj) % 2 ? wi : wj : up[wi] > up[wj] ? wi : wj, need = CLEAR - gap; for (let k = -25; k <= 25; k++) { const a = Math.max(0, Math.abs(k) - 6) / 19; up[(i + k + N) % N] += need * (.5 + .5 * Math.cos(a * Math.PI)); }
+  }
+  for (let i = 0; i < N; i++) if (up[i] > CLEAR * 3 || Math.abs(up[(i + 1) % N] - up[i]) > STEP * .4) return null;
+  t.near2 = near; t.under = new Uint8Array(N); for (let q = 0; q < near.length; q += 2) t.under[up[near[q]] < up[near[q + 1]] ? near[q] : near[q + 1]] = 1; return t; // under: a bridge passes overhead
+}
+function insert(t, piece, r) { // puts a piece in place of a straight stretch
+  const { P, up } = piece, D = P[P.length - 1][0], n = Math.round(D / STEP), { px, py, ang, N } = t; if (N < n * 2) return null;
+  for (let q = 0; q < 24; q++) {
+    const i = r() * N | 0, e = (i + n) % N; let ok = true; for (let k = 0; k <= n && ok; k += 2) { const d = ang[(i + k) % N] - ang[i]; if (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) > .3 || t.up[(i + k) % N] > 0 || t.kept[(i + k) % N]) ok = false; } if (!ok) continue;
+    const dx = px[e] - px[i], dy = py[e] - py[i], k = Math.hypot(dx, dy) / D, a = Math.atan2(dy, dx), c = Math.cos(a) * k, s = Math.sin(a) * k, out = [], lift = [], kept = [], M = P.length, down = 6 + 22 * (up || 0);
+    for (let j = 0; j < N - n; j++) { const g = (e + j) % N; out.push([px[g], py[g]]); lift.push(up && j < down ? Math.max(t.up[g], up * CLEAR * 1.14 * (.5 + .5 * Math.cos(j / down * Math.PI))) : t.up[g]); kept.push(t.kept[g] || (up && j < down ? 1 : 0)); }
+    for (let j = 0; j < M - 1; j++) { const [x, y] = P[j]; out.push([px[i] + x * c - y * s, py[i] + x * s + y * c]); const u = up ? clamp((j * 5 - piece.in) / ((M - 1) * 5 - piece.in - piece.out), 0, 1) : 0; lift.push(up * CLEAR * 1.14 * (up ? u * u * (3 - 2 * u) * .35 + u * .65 : 0)); kept.push(1); }
+    for (let z = 0; z < 2; z++) { const old = out.map(p => p.slice()), L = out.length; for (let j = N - n - 4; j < L + 4; j++) { const g = (j + L) % L, a = old[(g + L - 1) % L], b = old[(g + 1) % L], m = old[g]; out[g] = [(a[0] + 2 * m[0] + b[0]) / 4, (a[1] + 2 * m[1] + b[1]) / 4]; } }
+    const w = even(out, lift), map = even(out, kept).up; w.kept = map.map(x => x > .5 ? 1 : 0); if (bridges(w, 34)) return w;
+  }
+  return null;
+}
+// hard: 0 is a plain loop on flat ground. Every level adds pieces, hills and banked bends.
+function layout(seed, shape, half, hard = 0) {
+  const r = rng(seed), knot = hard >= 2 && r() < .3 + .02 * hard, names = Object.keys(KNOTS), P = knot ? KNOTS[names[Math.min(names.length - 1, r() * Math.min(names.length, hard) | 0)]](r) : SHAPES[shape](r); if (hard) { const k = knot ? 1.12 + .03 * hard : Math.min(1.5, 1 + .07 * hard); for (const p of P) { p[0] = MX + (p[0] - MX) * k; p[1] = MY + (p[1] - MY) * k; } }
   // Closed cubic B-spline, then even spacing.
   const fine = [], n = P.length;
   for (let i = 0; i < n; i++) for (let k = 0; k < 24; k++) {
@@ -62,55 +114,45 @@ function layout(seed, shape, half) {
     for (let j = 0; j < 4; j++) { const q = P[(i + j) % n]; x += b[j] * q[0]; y += b[j] * q[1]; }
     fine.push([x, y]);
   }
-  let len = 0; const cum = [0];
-  for (let i = 0; i < fine.length; i++) { const a = fine[i], b = fine[(i + 1) % fine.length]; len += Math.hypot(b[0] - a[0], b[1] - a[1]); cum.push(len); }
-  const N = Math.round(len / STEP), px = new Float32Array(N), py = new Float32Array(N);
-  for (let i = 0, j = 0; i < N; i++) {
-    const s = i / N * len; while (cum[j + 1] < s) j++;
-    const a = fine[j], b = fine[(j + 1) % fine.length], t = (s - cum[j]) / (cum[j + 1] - cum[j]);
-    px[i] = a[0] + (b[0] - a[0]) * t; py[i] = a[1] + (b[1] - a[1]) * t;
-  }
-  const ang = new Float32Array(N), curv = new Float32Array(N);
-  for (let i = 0; i < N; i++) { const a = (i + N - 1) % N, b = (i + 1) % N; ang[i] = Math.atan2(py[b] - py[a], px[b] - px[a]); }
-  for (let i = 0; i < N; i++) { const d = ang[(i + 2) % N] - ang[(i + N - 2) % N]; curv[i] = Math.atan2(Math.sin(d), Math.cos(d)) / (4 * STEP); }
-  for (let i = 0; i < N; i++) {
-    if (Math.abs(curv[i]) > 1 / (half + 4)) return null;
-    for (let j = i + 14; j < N; j++) if (N - j + i > 14 && (px[i] - px[j]) ** 2 + (py[i] - py[j]) ** 2 < (half * 2 + 10) ** 2) return null;
-  }
-  // Start on the straightest stretch.
+  let t = bridges(even(fine), half, !knot); if (!t) return null; t.kept = new Uint8Array(t.N); t.pieces = knot ? ['bridge'] : [];
+  const want = Math.min(8, hard + 1), kinds = ['chicane', 'loop', 'loop', 'tower'].slice(0, 1 + hard); if (hard) for (let q = 0; t.pieces.length < want && q < want * 2 && t.N < 640; q++) { const k = kinds[r() * kinds.length | 0]; if (k === 'tower' && t.pieces.includes('tower')) continue; const w = insert(t, PIECES[k](r), r); if (w) { w.pieces = [...t.pieces, k]; t = w; } }
+  const { px, py, curv, up, N } = t; // start on the straightest stretch that lies on the ground
   let best = 1e9, start = 0;
-  for (let i = 0; i < N; i++) { let s = 0; for (let k = -6; k < 16; k++) s += Math.abs(curv[(i + k + N) % N]); if (s < best) { best = s; start = i; } }
+  for (let i = 0; i < N; i++) { let s = 0; for (let k = -6; k < 16; k++) s += Math.abs(curv[(i + k + N) % N]) + (up[(i + k + N) % N] > 1 ? .05 : 0) + (t.under[(i + k + N) % N] ? .05 : 0); if (s < best) { best = s; start = i; } }
   let corners = 0; // separate bends, for the race guide
   for (let i = 0; i < N; i++) if (Math.abs(curv[i]) > .009 && Math.abs(curv[(i + N - 1) % N]) <= .009) corners++;
-  return { px, py, ang, curv, N, len, start, corners };
+  // Hills are a shape of the land, so the road and everything beside it rise together.
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let i = 0; i < N; i++) { x0 = Math.min(x0, px[i]); x1 = Math.max(x1, px[i]); y0 = Math.min(y0, py[i]); y1 = Math.max(y1, py[i]); }
+  const hills = []; if (hard) for (let q = 0; q < 2 + hard; q++) { const w = 120 + r() * 110; hills.push({ x: x0 + r() * (x1 - x0), y: y0 + r() * (y1 - y0), w, h: w * (.12 + .04 * Math.min(6, hard)) * (.6 + .6 * r()) }); }
+  t.land = (x, y) => { let z = 0; for (const h of hills) { const u = (x - h.x) / h.w, v = (y - h.y) / h.w, d = u * u + v * v; if (d < 6) z += h.h * Math.exp(-d * 1.4); } return z; };
+  const z = t.z = new Float32Array(N), slope = t.slope = new Float32Array(N), crest = t.crest = new Float32Array(N), bank = t.bank = new Float32Array(N);
+  const rise = () => { let m = 0; for (let i = 0; i < N; i++) z[i] = up[i] + t.land(px[i], py[i]); for (let i = 0; i < N; i++) m = Math.max(m, Math.abs(z[(i + 1) % N] - z[i]) / STEP); return m; }; for (let q = 0; q < 6 && rise() > .5; q++) for (const h of hills) h.h *= .7; rise();
+  for (let i = 0; i < N; i++) { slope[i] = (z[(i + 2) % N] - z[(i + N - 2) % N]) / (4 * STEP); crest[i] = (z[(i + 3) % N] + z[(i + N - 3) % N] - 2 * z[i]) / (9 * STEP * STEP); }
+  if (hard) for (let i = 0; i < N; i++) if (Math.abs(curv[i]) > .007 && Math.abs(curv[(i + N - 1) % N]) <= .007) { const on = r() < .35 + .06 * hard; for (let k = 0; on && k < N && Math.abs(curv[(i + k) % N]) > .007; k++) bank[(i + k) % N] = clamp(curv[(i + k) % N] * 15, -.32, .32); }
+  for (let q = 0; q < 3; q++) { const o = bank.slice(); for (let i = 0; i < N; i++) bank[i] = (o[(i + N - 1) % N] + 2 * o[i] + o[(i + 1) % N]) / 4; }
+  t.over = null; if (hard >= 3 && r() < .3 + .07 * hard) { // a loop that stands upright on a flat straight
+    let b = -1, bs = .1; const L = 18; for (let i = 0; i < N; i++) { let s = 0; const from = (i - start + N) % N; if (from < 16 || from > N - L - 10) continue; for (let k = -4; k < L + 6; k++) { const j = (i + k + N) % N; s += Math.abs(curv[j]) + Math.abs(slope[j]) * .05 + (up[j] > 1 ? 1 : 0); } if (s < bs) { bs = s; b = i; } }
+    if (b >= 0 && !t.near2.some(j => (j - b + N) % N < L + 4)) t.over = { i: b, len: L, r: 46, side: r() < .5 ? 1 : -1 };
+  }
+  delete t.kept; delete t.near2; return Object.assign(t, { start, corners, hard });
 }
 // haz: { rain: 3, rocks: 1 } holds the level of each hazard on this road. What it adds to the track is listed in HAZ below.
-function makeTrack(seed, shape, half, haz = {}) {
+function makeTrack(seed, shape, half, haz = {}, hard = 0) {
   const rocks = haz.rocks ? Math.round(1 + 1.6 * haz.rocks) : 0;
   let t = null; seed = seed >>> 0;
   // Always check against the widest road, so widening never changes the layout.
-  for (let k = 0; !t; k++) t = layout(seed + k * 7919, shape, 34);
+  for (let k = 0; !t; k++) t = layout(seed + k * 7919, shape, 34, hard);
   t.seed = seed; t.shape = shape; t.half = half; t.rocks = []; t.near = new Uint8Array(t.N);
-  const g = t.dist = new Float32Array(GW * GH).fill(998001), R = 14; // squared until the last line
-  for (let i = 0; i < t.N; i++) {
-    const gx = t.px[i] / CELL | 0, gy = t.py[i] / CELL | 0;
-    for (let y = Math.max(0, gy - R); y <= Math.min(GH - 1, gy + R); y++) for (let x = Math.max(0, gx - R); x <= Math.min(GW - 1, gx + R); x++) {
-      const u = (x + .5) * CELL - t.px[i], v = (y + .5) * CELL - t.py[i], d = u * u + v * v, k = y * GW + x;
-      if (d < g[k]) g[k] = d;
-    }
-  }
-  for (let k = 0; k < g.length; k++) g[k] = Math.sqrt(g[k]);
   const r = rng(seed ^ 77), n = Math.min(rocks, t.N / 6 | 0, 250); let side = r() < .5 ? 1 : -1;
   for (let k = 0; k < n; k++) {
-    const i = (t.start + 14 + ((k + .3 + .4 * r()) / n * (t.N - 24) | 0)) % t.N; side = r() < .75 ? -side : side;
+    const i = (t.start + 14 + ((k + .3 + .4 * r()) / n * (t.N - 24) | 0)) % t.N; side = r() < .75 ? -side : side; if (t.over && (i - t.over.i + t.N + 4) % t.N < t.over.len + 8) continue;
     const o = side * 26 * (.35 + .2 * r()), size = 6 + r() * 3 + Math.min(5, Math.max(0, rocks - n) * .1), x = t.px[i] - Math.sin(t.ang[i]) * o, y = t.py[i] + Math.cos(t.ang[i]) * o; t.rocks.push({ x, y, r: size, i, v: r() });
-    for (let d = -3; d <= 3; d++) t.near[(i + d + t.N) % t.N] = k + 1;
-    const cx = x / CELL | 0, cy = y / CELL | 0; for (let gy = Math.max(0, cy - 14); gy <= Math.min(GH - 1, cy + 14); gy++) for (let gx = Math.max(0, cx - 14); gx <= Math.min(GW - 1, cx + 14); gx++) { const q = gy * GW + gx; g[q] = Math.max(g[q], half + size - Math.hypot((gx + .5) * CELL - x, (gy + .5) * CELL - y)); }
+    for (let d = -3; d <= 3; d++) t.near[(i + d + t.N) % t.N] = t.rocks.length;
   }
   const N = t.N, h = rng(seed ^ 991), mod = i => (i % N + N) % N, taken = new Uint8Array(N); // hazards keep clear of the start and of each other
   t.grip = new Float32Array(N).fill(haz.rain ? .72 * .87 ** (haz.rain - 1) : 1); t.wind = new Float32Array(N); t.slim = new Float32Array(N); t.gap = new Uint8Array(N); t.ice = new Uint8Array(N); t.zones = []; t.movers = [];
   t.wet = haz.rain ? Math.min(1, .4 + haz.rain * .06) : 0; t.night = haz.night ? Math.min(1, .6 + haz.night * .04) : 0; t.range = haz.night ? Math.max(35, 75 - 4 * haz.night) : RANGE; t.gapV = haz.gap ? Math.min(190, 135 + 5 * haz.gap) : 0;
-  for (let k = -6; k < 14; k++) taken[mod(t.start + k)] = 1;
+  for (let k = -6; k < 14; k++) taken[mod(t.start + k)] = 1; if (t.over) for (let k = -6; k < t.over.len + 4; k++) taken[mod(t.over.i + k)] = 1;
   const zone = (kind, n, len, score, f) => { for (let q = 0; q < n; q++) { let b = -1, bs = -1e9; // score above 0 looks for bends, below 0 for straights
     for (let u = 0; u < 12; u++) { const i = h() * N | 0; let ok = true, c = 0; for (let k = -4; k < len + 4; k++) { const j = mod(i + k); if (taken[j] || (kind !== 'wind' && kind !== 'ice' && t.near[j])) ok = false; c += Math.abs(t.curv[j]); } if (ok && c * score > bs) { bs = c * score; b = i; } }
     if (b < 0) continue; for (let k = -4; k < len + 4; k++) taken[mod(b + k)] = 1; const side = h() < .5 ? 1 : -1; t.zones.push({ kind, i: b, len, side }); for (let k = 0; k < len; k++) f(mod(b + k), side, t.zones.length); } };
@@ -119,8 +161,6 @@ function makeTrack(seed, shape, half, haz = {}) {
   if (haz.slim) zone('slim', Math.min(14, 4 + haz.slim), 10, -1, j => t.slim[j] = half * Math.min(.72, .42 + .025 * haz.slim));
   if (haz.wind) zone('wind', 6, 16, -.3, (j, side) => t.wind[j] = side * (30 + 6 * haz.wind));
   if (haz.pull) zone('pull', 2 + Math.ceil(haz.pull / 2), 10, .4, (j, side) => t.wind[j] += side * (34 + 6 * haz.pull)); // a black hole beside the road
-  if (haz.slim) for (let j = 0; j < N; j++) if (t.slim[j]) { const cx = t.px[j] / CELL | 0, cy = t.py[j] / CELL | 0, ca = Math.cos(t.ang[j]), sa = Math.sin(t.ang[j]);
-    for (let y = Math.max(0, cy - 12); y <= Math.min(GH - 1, cy + 12); y++) for (let x = Math.max(0, cx - 12); x <= Math.min(GW - 1, cx + 12); x++) { const u = (x + .5) * CELL - t.px[j], v = (y + .5) * CELL - t.py[j], d = Math.hypot(u, v); if (d < half && Math.abs(u * ca + v * sa) < 6) g[y * GW + x] = Math.max(g[y * GW + x], d + t.slim[j]); } }
   if (haz.traffic) for (let q = 0, n = Math.min(10, 1 + haz.traffic); q < n; q++) t.movers.push({ s0: 20 + (q + h() * .5) / n * (N - 30), v: 45 + h() * 25, side: (h() < .5 ? -1 : 1) * half * .42, r: 8 });
   return t;
 }
@@ -129,16 +169,16 @@ function mover(t, m, time) { // where slow traffic is after that many seconds
   return { x: t.px[i] + (t.px[b] - t.px[i]) * f - Math.sin(a) * m.side, y: t.py[i] + (t.py[b] - t.py[i]) * f + Math.cos(a) * m.side, a, i, v: m.v, r: m.r };
 }
 const RANGE = 220;
-function ray(t, x, y, a, range = RANGE) {
-  const c = Math.cos(a), s = Math.sin(a), dist = t.dist, half = t.half; let d = 0;
-  while (d < range) {
-    const gx = (x + c * d) * .25 | 0, gy = (y + s * d) * .25 | 0;
-    if (gx < 0 || gy < 0 || gx >= GW || gy >= GH) return d;
-    const room = half - dist[gy * GW + gx];
-    if (room <= 0) return d;
-    d += room > 3 ? room : 3;
+// How far it is to the edge of the road in one direction. It walks along the car's own stretch of road, so a bridge overhead or a road below does not count.
+function ray(t, x, y, a, range = RANGE, i = 0) {
+  const c = Math.cos(a), s = Math.sin(a), { px, py, N, half, slim, near, rocks } = t; let d = 0, u = x - px[i], v = y - py[i], q = u * u + v * v, tries = 0;
+  while (d < range && tries++ < 40) {
+    const X = x + c * d, Y = y + s * d; u = X - px[i]; v = Y - py[i]; q = u * u + v * v;
+    for (let on = true, dir = 1; on;) { let j = i + dir; if (j >= N) j = 0; else if (j < 0) j = N - 1; u = X - px[j]; v = Y - py[j]; const p = u * u + v * v; if (p < q) { q = p; i = j; } else if (dir === 1) { j = i > 0 ? i - 1 : N - 1; u = X - px[j]; v = Y - py[j]; if (u * u + v * v < q) dir = -1; else on = false; } else on = false; }
+    let room = half - slim[i] - Math.sqrt(q); if (near[i]) { const k = rocks[near[i] - 1], e = Math.hypot(X - k.x, Y - k.y) - k.r; if (e < room) room = e; }
+    if (room <= 0) return d; d += room > 2 ? room : 2;
   }
-  return range;
+  return Math.min(d, range);
 }
 
 // ---------- Neural net ----------
@@ -180,9 +220,11 @@ function newCar(t, brain, i = t.start) {
     chain: 0, links: 0, kind: '', w: 1, saved: 0, mark: -1, shield: 0, gold: false, pet: false, made: 0, brakes: 0, cam: 0, got: 0, shots: null, base: (i - t.start + t.N) % t.N, near: 0,
     inp: new Float32Array(MAXR + 3), hid: new Float32Array(MAXH), out: new Float32Array(2), rays: new Float32Array(MAXR) };
 }
+const PULL = 150, OVER = 85; // how hard a slope pulls, and the speed an upright loop asks for
 function drive(t, c, spec, steer, gas, grip = spec.grip) {
   c.v = clamp(c.v + (gas > 0 ? gas * spec.accel * (1 - c.v / spec.vmax) : gas * 260) * DT, 0, spec.vmax * 1.2); // a rocket can push past the top speed for a moment
   // Turning is limited by the steering lock when slow and by tyre grip when fast.
+  const i0 = c.i, up = t.slope[i0]; if (up) c.v = Math.max(0, c.v - up * PULL * DT); if (t.bank[i0]) grip *= 1 + 1.4 * Math.max(-.2, t.bank[i0] * Math.sign(steer)); if (t.crest[i0]) grip *= clamp(1 + t.crest[i0] * c.v * c.v / 420, .7, 1.25); // a climb costs speed, a banked bend holds the car, and a crest makes it light
   const turn = Math.min(c.v / 26, grip / Math.max(c.v, 1));
   c.a += steer * turn * DT;
   c.x += Math.cos(c.a) * c.v * DT; c.y += Math.sin(c.a) * c.v * DT;
@@ -196,6 +238,7 @@ function drive(t, c, spec, steer, gas, grip = spec.grip) {
   const lap = Math.floor(c.top / N);
   if (lap > c.lap) { const lt = c.time - c.lapAt; if (!c.best || lt < c.best) c.best = lt; c.lap = lap; c.lapAt = c.time; }
   if (t.near[bi]) { const k = t.rocks[t.near[bi] - 1]; if ((k.x - x) ** 2 + (k.y - y) ** 2 < (k.r + 3) ** 2) { c.why = 'rocks'; return false; } }
+  if (t.over && c.i !== i0 && (c.i - t.over.i + N) % N < t.over.len && c.v < OVER) { c.why = 'over'; return false; } // too slow for the upright loop
   if (off < t.half - 4) return true; c.why = 'edge'; return false;
 }
 const NONE = [];
@@ -203,7 +246,7 @@ const NONE = [];
 function driveAI(t, c, spec, net, mv = NONE) {
   const N = t.N, i0 = c.i, inp = c.inp, range = t.range === RANGE || (t.lit && t.lit[i0]) ? RANGE : Math.min(RANGE, Math.max(t.range, spec.beam) + spec.lens), close = mv.length ? mv.filter(p => Math.abs(p.x - c.x) < 240 && Math.abs(p.y - c.y) < 240) : mv;
   for (let k = 0; k < net.rays; k++) {
-    const a = c.a + RAYS[k]; let d = ray(t, c.x, c.y, a, range);
+    const a = c.a + RAYS[k]; let d = ray(t, c.x, c.y, a, range, i0);
     if (close.length) { const cs = Math.cos(a), sn = Math.sin(a); for (const p of close) { const dx = p.x - c.x, dy = p.y - c.y, al = dx * cs + dy * sn; if (al > 0 && al < d + p.r) { const o = dx * dx + dy * dy - al * al; if (o < p.r * p.r) d = Math.max(0, Math.min(d, al - Math.sqrt(p.r * p.r - o))); } } }
     c.rays[k] = d; inp[k] = d / (d + 45) * 3 - 1.5;
   }
@@ -884,7 +927,7 @@ function rival(t, c, sp) { // follows the centre line and brakes for corners. It
   const j = (c.i + 2 + (c.v / 45 | 0)) % N, want = Math.atan2(t.py[j] - c.y, t.px[j] - c.x) - c.a;
   drive(t, c, sp, clamp(Math.atan2(Math.sin(want), Math.cos(want)) * 5, -1, 1), g * clamp((lim - c.v) / 10, -1, 1), sp.grip * g);
 }
-root.LD = { DT, STEP, W, H, CELL, GW, RACE_LAPS, RAYS, MAXR, IN, MAXH, GENES, METRE, SAVE, PLOTS, HALF, MAXL, WORLDS, HAZ, STOPS, ALT_AT, PER_KIND, REACT, SKILLS, RANKS, COACH, TREE, NEWSTOP, CARS, RIVALS, TROPHIES, GOALS, REST, TRAITS, PLOT, PARTS, PART_IDS, STAGE, METALS, FLEET, LIGHT, Game, rng, clamp, makeTrack, mover, newCar, drive, driveAI, rival, newState, restore, short, kmh,
+root.LD = { DT, STEP, W, H, RACE_LAPS, RAYS, MAXR, IN, MAXH, GENES, METRE, SAVE, PLOTS, HALF, MAXL, WORLDS, HAZ, STOPS, ALT_AT, PER_KIND, REACT, SKILLS, RANKS, COACH, TREE, NEWSTOP, CARS, RIVALS, TROPHIES, GOALS, REST, TRAITS, PLOT, PARTS, PART_IDS, STAGE, METALS, FLEET, LIGHT, Game, rng, clamp, makeTrack, mover, newCar, drive, driveAI, rival, newState, restore, short, kmh,
   rankPay: r => RANK_PAY[r], lv, fork, seen, cost, effect, ticket, fans, carOf, worldOf, carCount, laps, spec, net, trackSpeed, parts, tier, works, power, smarts, shine, labPay, labIdeas, matter, partCost, partOpen, pace, warpOf, bangNeed, veterans, slots, onNow, eased, roadPay, allPay, plotPay, plotCost, thrillPay, frenzyPay, frenzyTime, cheerPay, dishes, pairsOf, rumour, rankOf, starTotal, starGain, awayTerms, coachPoints, cupNeed, cupPrize, cupTrack, rivalSpec, goalOf };
 root.LD.Game.L = root.LD; // so that Game.L.mover works too
 if (typeof module !== 'undefined') module.exports = root.LD;
