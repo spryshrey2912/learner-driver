@@ -162,6 +162,7 @@ const api = {
   color(k) { const f = k > .995 ? '' : `saturate(${k.toFixed(2)})`; if (cv.style.filter !== f) cv.style.filter = f; }, // an empty street looks a little pale
   memory() { const m = world && world.drives ? world.drives.filter(d => d.whole).length : 0; return { kept: m, total: world ? world.total || 0 : 0 }; },
   // The title film, before the game draws anything or on top of it. from: seconds already passed, or less than 0 to wait on the still picture. `go` starts it
+  times: TIMES,
   opening({ from = 0, line, onEnd }) {
     if (!R || calm || matchMedia('(prefers-reduced-motion: reduce)').matches) return null; const board = world && world.group; if (board) board.visible = false; tags.style.display = 'none'; const extras = [pads, shuts, halos, hot, far, acts.beams, acts.tips, acts.ghosts].map(m => [m, m.visible]); for (const [m] of extras) m.visible = false;
     let film = opening({ R, scene, camera, sun, fill, acts, cv }), t = from, last = 0, over = false, said = null; filming = true; const d = min(window.devicePixelRatio || 1, STEPS[step].dpr);

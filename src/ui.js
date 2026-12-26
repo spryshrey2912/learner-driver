@@ -487,7 +487,7 @@ let reel = null;
 function title(from, then) { // returns false where it cannot be shown
   const end = () => { reel = null; $('reel').hidden = true; document.body.classList.remove('dark'); Sound.cut(.6); const v = document.createElement('div'); v.id = 'veil'; document.body.append(v); setTimeout(() => v.remove(), 1100); pref.film = true; keepPref(); then(); };
   reel = Scene.opening({ from, line: t => { const e = $('line'); e.classList.remove('in'); void e.offsetWidth; put(e, t); if (t) e.classList.add('in'); }, onEnd: end }); if (!reel) { then(); return false; }
-  $('reel').hidden = from < 0; document.body.classList.toggle('dark', from < 9); return true;
+  $('reel').hidden = from < 0; document.body.classList.toggle('dark', from < Scene.times.name); return true;
 }
 $('skipfilm').onclick = () => { if (reel) reel.skip(); };
 $('start').onclick = () => { $('hello').hidden = true; Sound.wake(); if (reel) { $('reel').hidden = false; reel.go(); Sound.score(0, true); } else { Sound.play('go'); launch(); } };
@@ -505,5 +505,5 @@ if (loaded.newer) halt('This game was played in a newer version', 'Reload the pa
 else {
   let again = false; try { again = !!sessionStorage.getItem('opened'); } catch {} // a reload goes straight back to the game
   const whole = !pref.film || !(live || S.moved === 4); // the whole film the first time, then only the name
-  if (again) begin(); else document.fonts.load('900 32px Archivo').catch(() => 0).then(() => { unopened = true; if (whole) { document.body.classList.add('cover'); $('hello').hidden = false; } if (title(whole ? -1 : 8.7, () => begin(whole && !!pref.film)) && !whole) Sound.score(8.7); });
+  if (again) begin(); else document.fonts.load('900 32px Archivo').catch(() => 0).then(() => { unopened = true; if (whole) { document.body.classList.add('cover'); $('hello').hidden = false; } if (title(whole ? -1 : Scene.times.name, () => begin(whole && !!pref.film)) && !whole) Sound.score(Scene.times.name); });
 }
