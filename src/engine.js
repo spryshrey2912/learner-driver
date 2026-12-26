@@ -420,7 +420,7 @@ node('P', 's', 'night', 'Night shift', 'start', 3, 4, 'Earn more, and for longer
 node('P', 's', 'ghost', 'Ghost', 'trainer', 6, 1, 'An old champion drives along and pays ×3.', has);
 node('R', 'c', 'twist', 'Twisty roads', null, 0, 8, 'New roads get one step more difficult: more hills, bridges, spirals and loops. Every step adds 12% more pay.', l => l + (l === 1 ? ' step' : ' steps'));
 // Prices follow two curves: what a player has in coins and in ideas by the time a row is reached, as powers of ten. bot.js measures them.
-const CURVE = { c: [1.3, 2.4, 3.8, 5.4, 7.4, 9.6, 12, 14.6, 17.4, 20.4, 23.6, 27, 31], i: [.8, 1.3, 1.8, 2.3, 2.8, 3.3, 3.8, 4.3, 4.8, 5.3, 5.8, 6.3, 6.8] };
+const CURVE = { c: [1.3, 2.5, 6, 9.5, 13, 21, 30, 41, 53, 65, 78, 95, 115], i: [0.7, 1.1, 1.6, 2, 2.9, 4.2, 5.5, 7, 8.4, 9.6, 10.7, 12.2, 13.6] };
 const round2 = n => { const e = Math.pow(10, Math.max(0, Math.floor(Math.log10(n)) - 1)); return Math.max(1, Math.round(n / e) * e); }, curveAt = (cur, p) => { const C = CURVE[cur], i = Math.min(C.length - 2, Math.floor(p)); return Math.pow(10, C[i] + (C[i + 1] - C[i]) * (p - i)); };
 const reprice = () => { for (const u of UPS) { const T = TREE[u.id]; if (T.where) T.at = T.where.map(p => round2(curveAt(T.cur, p))); } };
 for (const u of UPS) {
