@@ -373,7 +373,7 @@ const PARTS = {
   sim:   { n: 'Simulator',        g: 'think', c: 6,   d: 'After each run your best drivers practise on hidden roads.', fx: l => many(Math.min(8, l), 'hidden road') + ' a run', end: 8 },
   cam:   { n: 'Camera',           g: 'sense', c: 10,  d: 'Beams that feel how far the edge of the road is.', fx: l => 3 + 2 * eyes(l) + ' beams', end: 10 },
   core:  { n: 'Neuron core',      g: 'think', c: 14,  d: 'Neurons to think with. Nothing learned is lost.', fx: l => 4 + Math.min(10, l) + ' neurons', end: 10 },
-  brake: { n: 'Brake assist',     g: 'reflex', c: 20, d: 'Brakes for a driver that comes at a bend too fast.', fx: l => l ? 'steps in at ' + pc(assist(l)) + ' of the grip' : 'off', end: 10, need: s => parts(s).length >= 2, when: 'Install 2 parts first.' },
+  brake: { n: 'Brake assist',     g: 'reflex', c: 20, d: 'Brakes for a driver that comes at a bend too fast.', fx: l => l ? 10 * Math.min(10, l) + '% strength' : 'off', end: 10, need: s => parts(s).length >= 2, when: 'Install 2 parts first.' },
   trac:  { n: 'Traction control', g: 'reflex', c: 30, d: 'Rain and ice take less grip away.', fx: l => pc(.04 * Math.min(10, l)) + ' less slip', end: 10, need: s => !!s.haz.rain, when: 'Comes with the rain.' },
   map:   { n: 'Map chip',         g: 'sense', c: 45,  d: 'Knows the road ahead and leans on the wheel in that direction.', fx: l => l ? pc(.05 * Math.min(10, l)) + ' help with the wheel' : 'off', end: 10, need: s => parts(s).length >= 4, when: 'Install 4 parts first.' },
   vault: { n: 'Vault',            g: 'think', c: 60,  d: 'Keeps more of your best drivers from run to run.', fx: l => 5 + Math.min(5, l) + ' drivers', end: 5, need: s => parts(s).length >= 5, when: 'Install 5 parts first.' },
@@ -395,7 +395,7 @@ const partCost = (s, id, n = 1) => { const l = s.parts[id] ? s.parts[id].l : 0; 
 const partOpen = (s, id) => !!s.parts[id] || !PARTS[id].need || PARTS[id].need(s);
 const LIGHTSPEED = 1.0792528488e9; // km/h
 const pace = (v, l) => { const k = kmh(v) * Math.pow(3, l); return k < LIGHTSPEED ? short(k) + ' km/h' : short(+(k / LIGHTSPEED).toFixed(1)) + '× light speed'; }; // the speed a car shows with that many levels of warp drive
-const warpOf = s => Math.min(1, lv(s, 'warp') / LIGHT), bangNeed = s => LIGHT + 5 * s.bang; // a new universe asks for that many levels of warp drive
+const warpOf = s => Math.min(1, lv(s, 'warp') / LIGHT), bangNeed = s => LIGHT + 2 * s.bang; // a new universe asks for that many levels of warp drive
 
 // Seconds a crowd needs after a frenzy before cheers count fully again.
 const REST = 15;
@@ -576,7 +576,7 @@ class Game {
   // ---------- Pay ----------
   earn(n) { const s = this.s; for (const k of ['coins', 'earned', 'run']) s[k] = Math.min(1e300, s[k] + n); if (s.run > s.peak) s.peak = s.run; }
   pay(n, x, y, big, skill) { this.earn(n); this.made += n; if (x !== undefined) this.emit('pay', { n, x, y, big: !!big, ...(skill ? { skill } : {}) }); }
-  idea(n) { n = n * this.dish * labIdeas(this.s) * Math.pow(1.5, this.s.bang) || 0; this.s.ideas += n; this.s.allIdeas += n; return n; }
+  idea(n) { n = n * this.dish * labIdeas(this.s) * Math.pow(2, this.s.bang) || 0; this.s.ideas += n; this.s.allIdeas += n; return n; }
   mult() { const s = this.s; return allPay(s) * thrillPay(this.thrill) * (this.frenzy > 0 ? frenzyPay(s) : 1) * this.extra * this.paid * (fork(s, 'length') === 0 ? 3 : 1); }
   visit(c, j, m, echo) { // a car reaches plot j. echo: the bell or the wave sets it off
     const s = this.s, p = s.plots[j]; if (!p) return; const k = p.k, a = p.alt, R = this.react[j], prev = (j + PLOTS - 1) % PLOTS, loud = echo === 'loud'; let u = 1, big = c.gold, plus = 0;
